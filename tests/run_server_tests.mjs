@@ -276,19 +276,19 @@ async function pruebas() {
 
   b2.room.close();
 
-  // ------------------------------------------------------- sala llena
+  // ------------------------------------------------------- sala llena (max 6)
   const host2 = cliente('Host');
   await host2.room.create('Host', RuleSettings.classic());
   await hasta(() => host2.room.code);
   const extras = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     const c = cliente(`J${i}`);
     await c.room.join(host2.room.code, `J${i}`);
     extras.push(c);
     await dormir(120);
   }
-  check('la quinta persona se queda fuera',
-    extras[3].log.errores.some((t) => /llena/i.test(t)));
+  check('la septima persona se queda fuera',
+    extras[5].log.errores.some((t) => /llena/i.test(t)));
   host2.room.close();
   for (const c of extras) c.room.close();
   await dormir(200);
@@ -370,6 +370,63 @@ async function pruebas() {
   h3.room.close();
   g3.room.close();
   await dormir(200);
+
+  // ------------------------------------------------------- parejas en servidor y reconexion por codigo
+  const p1 = cliente('Eva');
+  const p2 = cliente('Leo');
+  await p1.room.create('Eva', RuleSettings.classic());
+  await hasta(() => p1.room.code);
+  const pcode = p1.room.code;
+  await p2.room.join(pcode, 'Leo');
+  await hasta(() => p2.room.me_seat === 1);
+  p1.room.set_teams(true);
+  p1.room.set_pair_humans(true);
+  await hasta(() => p2.room.teams === true);
+  p1.room.start(4);
+  await hasta(() => p1.log.start && p2.log.start);
+  await hasta(() => p2.room.mirror?.state.hands?.[2]?.length === 7);
+
+  check('servidor sienta a los 2 humanos frente a frente (0 y 2)', p1.room.me_seat === 0 && p2.room.me_seat === 2);
+  const evaDesdeLeo = p2.room.mirror.state.hands[0];
+  check('servidor envia cartas reales del compañero al compañero',
+    evaDesdeLeo.length === 7 && evaDesdeLeo.every((c) => !String(c.id).startsWith('h')));
+  check('servidor mantiene anonimas las cartas de rivales en parejas',
+    p2.room.mirror.state.hands[1].every((c) => String(c.id).startsWith('h'))
+    && p2.room.mirror.state.hands[3].every((c) => String(c.id).startsWith('h')));
+
+  // Reconexion mid-game usando join(codigo, nombre) directamente.
+  const idLeo0 = p2.room.mirror.state.hands[2][0].id;
+  const drvEva = conducir(p1, 0);
+  p2.room.close();
+  const leoTakenOver = await hasta(() => (p1.room.mirror?.bots || [])[2] === true, 5000);
+  check('en parejas servidor, IA cubre al desconectado', leoTakenOver);
+  const p2Back = cliente('Leo');
+  await p2Back.room.join(pcode, 'Leo');
+  const reclaimed = await hasta(() => p2Back.room.mirror && p2Back.room.mirror.state.hands[2]?.length > 0, 5000);
+  clearInterval(drvEva);
+  check('reconexion por codigo+nombre con partida en curso devuelve asiento y cartas',
+    reclaimed && p2Back.room.me_seat === 2 && !p2Back.room.mirror.state.hands[2].some((c) => String(c.id).startsWith('h'))
+    && !p2Back.room.mirror.state.hands[0].some((c) => String(c.id).startsWith('h'))
+    && (p2Back.room.mirror.state.hands[2].some((c) => c.id === idLeo0) || p2Back.room.mirror.state.hands[2].length >= 1));
+
+  p1.room.close();
+  p2Back.room.close();
+  await dormir(200);
+  check('return_to_lobby devuelve false si el socket esta cerrado',
+    p1.room.return_to_lobby() === false);
+
+  // Al salir el anfitrion de forma ordenada en una sala con invitado, el invitado hereda el liderazgo.
+  const l1 = cliente('Luz');
+  const l2 = cliente('Mar');
+  await l1.room.create('Luz', RuleSettings.classic());
+  await hasta(() => l1.room.code);
+  await l2.room.join(l1.room.code, 'Mar');
+  await hasta(() => l2.room.me_seat === 1);
+  l1.room.close();
+  check('al irse quien creo la sala en el vestibulo, el otro hereda is_leader',
+    await hasta(() => l2.room.is_leader === true, 4000));
+  l2.room.close();
+  await dormir(150);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

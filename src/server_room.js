@@ -22,9 +22,38 @@
 // unico que se guarda es un espejo para pintar.
 import { RuleSettings } from './rule_settings.js';
 import { MirrorSession } from './public_view.js';
+import { Phase, can_team_mode } from './game_state.js';
 import { DEFAULT_CARD_STYLE, get_card_style } from './card_styles/index.js';
 
 const RECONNECT_MS = 60000;
+
+function save_rejoin_token(code, name, token) {
+  try {
+    if (typeof localStorage !== 'undefined' && code && token) {
+      localStorage.setItem(`uno3d_srv_rejoin_${code}`, JSON.stringify({ name, token }));
+    }
+  } catch (e) {}
+}
+
+function load_rejoin_token(code, name) {
+  try {
+    if (typeof localStorage === 'undefined' || !code) return '';
+    const raw = localStorage.getItem(`uno3d_srv_rejoin_${code}`);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.token !== 'string') return '';
+    if (!parsed.name || parsed.name.trim().toLowerCase() === String(name || '').trim().toLowerCase()) {
+      return parsed.token;
+    }
+  } catch (e) {}
+  return '';
+}
+
+function clear_rejoin_token(code) {
+  try {
+    if (typeof localStorage !== 'undefined' && code) localStorage.removeItem(`uno3d_srv_rejoin_${code}`);
+  } catch (e) {}
+}
 
 /**
  * Admite lo que la gente escribe de verdad: `mi-servidor.com`, `localhost:9080`
@@ -62,6 +91,9 @@ export class ServerRoom {
     this.seats = [];
     this.rules = RuleSettings.classic();
     this.card_style = DEFAULT_CARD_STYLE;
+    this.teams = false;
+    this.pair_humans = true;
+    this.wins = [];
     this.started = false;
     this.mirror = null;
     this.seq = 0;
@@ -140,7 +172,11 @@ export class ServerRoom {
   }
 
   _send(method, payload = {}) {
-    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ method, payload }));
+    if (this.ws && this.ws.readyState === 1) {
+      this.ws.send(JSON.stringify({ method, payload }));
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -184,7 +220,8 @@ export class ServerRoom {
     this.name = name;
     if (!await this._open(this.url_pedida)) return false;
     this.code = String(code || '').toUpperCase();
-    this._send('rpc_request_join_room', { code: this.code, name });
+    const token = load_rejoin_token(this.code, name);
+    this._send('rpc_request_join_room', token ? { code: this.code, name, token } : { code: this.code, name });
     return true;
   }
 
@@ -202,6 +239,23 @@ export class ServerRoom {
     this._send('rpc_request_set_card_style', { card_style: this.card_style });
   }
 
+  set_teams(v) {
+    if (!this.is_leader || this.started) return;
+    this.teams = !!v;
+    this._send('rpc_request_set_teams', { teams: this.teams });
+  }
+
+  set_pair_humans(v) {
+    if (!this.is_leader || this.started) return;
+    this.pair_humans = !!v;
+    this._send('rpc_request_set_pair_humans', { pair_humans: this.pair_humans });
+  }
+
+  swap_seats(a, b) {
+    if (!this.is_leader || this.started) return;
+    this._send('rpc_request_swap_seats', { a, b });
+  }
+
   start(player_count) {
     if (!this.is_leader || this.started) return null;
     this._send('rpc_request_start', { player_count });
@@ -210,8 +264,7 @@ export class ServerRoom {
 
   return_to_lobby() {
     if (!this.is_leader) return false;
-    this._send('rpc_request_return_lobby');
-    return true;
+    return this._send('rpc_request_return_lobby');
   }
 
   lobby_info() {
@@ -225,6 +278,9 @@ export class ServerRoom {
       sealed: true,                 // cada jugador tiene su propio cable
       servidor: this.url,
       card_style: this.card_style,
+      teams: this.teams,
+      pair_humans: this.pair_humans,
+      wins: this.wins,
       players: this.seats.map((s, i) => ({
         seat: i, name: s.name, bot: s.is_bot, connected: s.connected, you: i === this.me_seat,
       })),
@@ -256,6 +312,7 @@ export class ServerRoom {
   close() {
     this.closing = true;
     if (this.retry) clearTimeout(this.retry);
+    clear_rejoin_token(this.code);
     this._send('rpc_request_leave');
     if (this.ws) { try { this.ws.close(); } catch (e) {} }
     this.ws = null;
@@ -289,6 +346,7 @@ export class ServerRoom {
     this.code = String(p.code || this.code);
     this.me_seat = p.seat | 0;
     this.token = String(p.token || '');
+    save_rejoin_token(this.code, this.name, this.token);
     // Hay que repintar aqui. El servidor manda la lista de la sala antes que
     // este aviso, asi que cuando llego la lista todavia no habia codigo y el
     // vestibulo se quedo en el formulario de entrada. Con mas gente dentro
@@ -300,6 +358,9 @@ export class ServerRoom {
   _lobby(p) {
     this.seats = Array.isArray(p.seats) ? p.seats : [];
     this.host_seat = p.host | 0;
+    if (typeof p.teams === 'boolean') this.teams = p.teams;
+    if (typeof p.pair_humans === 'boolean') this.pair_humans = p.pair_humans;
+    if (Array.isArray(p.wins)) this.wins = p.wins;
     if (p.rules) this.rules = RuleSettings.from_dict(p.rules);
     if (typeof p.card_style === 'string') {
       const next = get_card_style(p.card_style).id;
@@ -319,6 +380,9 @@ export class ServerRoom {
   _return_lobby(p) {
     if (Array.isArray(p.seats)) this.seats = p.seats;
     if (typeof p.host === 'number') this.host_seat = p.host | 0;
+    if (typeof p.teams === 'boolean') this.teams = p.teams;
+    if (typeof p.pair_humans === 'boolean') this.pair_humans = p.pair_humans;
+    if (Array.isArray(p.wins)) this.wins = p.wins;
     if (p.rules) this.rules = RuleSettings.from_dict(p.rules);
     if (typeof p.card_style === 'string') {
       const next = get_card_style(p.card_style).id;
@@ -339,8 +403,17 @@ export class ServerRoom {
     const nombres = this.seats.map((s) => s.name);
     const n = nombres.length;
     this.mirror = new MirrorSession(n, this.rules, nombres, this.me_seat);
+    this.mirror.state.teams = this.teams && can_team_mode(n);
     this.seq = 0;
-    this.cb.on_start({ player_count: n, me: this.me_seat, names: nombres, rules: this.rules, card_style: this.card_style, session: this.mirror });
+    this.cb.on_start({
+      player_count: n,
+      me: this.me_seat,
+      names: nombres,
+      rules: this.rules,
+      card_style: this.card_style,
+      teams: this.mirror.state.teams,
+      session: this.mirror,
+    });
     // Al volver de una caida el estado ya viene en el mismo aviso: pedirlo otra
     // vez desde aqui seria un ida y vuelta sin fin.
     if (pedir_estado) this.send_intent('resync');
@@ -353,14 +426,25 @@ export class ServerRoom {
     if (seq <= this.seq) return;                       // repetido
     if (seq !== this.seq + 1) { this.send_intent('resync'); return; }
     this.seq = seq;
+    if (Array.isArray(p.wins)) this.wins = p.wins;
     if (Array.isArray(p.hand)) this.mirror.set_my_hand(p.hand);
-    if (p.state) this.mirror.apply_public(p.state);
+    if (Number.isInteger(p.partner_seat) && Array.isArray(p.partner_hand)) {
+      this.mirror.set_partner_hand(p.partner_seat, p.partner_hand);
+    }
+    if (p.state) {
+      this.mirror.apply_public(p.state);
+      if (p.state.phase === Phase.ROUND_OVER || p.state.phase === Phase.GAME_OVER) {
+        this.started = false;
+      }
+    }
     this.cb.on_events(Array.isArray(p.events) ? p.events : []);
   }
 
   _full(p) {
     if (typeof p.seat === 'number') this.me_seat = p.seat | 0;
+    if (Array.isArray(p.wins)) this.wins = p.wins;
     if (p.rules) this.rules = RuleSettings.from_dict(p.rules);
+    if (p.state && typeof p.state.teams === 'boolean') this.teams = p.state.teams;
     if (typeof p.card_style === 'string') {
       const next = get_card_style(p.card_style).id;
       if (next !== this.card_style) {
@@ -368,14 +452,20 @@ export class ServerRoom {
         this.cb.on_card_style?.(next);
       }
     }
+    const over = p.state?.phase === Phase.ROUND_OVER || p.state?.phase === Phase.GAME_OVER;
     if (!this.mirror && Array.isArray(p.names)) {
       this.seats = p.names.map((name) => ({ name, is_bot: false, connected: true }));
-      this.started = true;
+      this.started = !over;
       this._start_mirror(false);
+    } else if (over) {
+      this.started = false;
     }
     if (!this.mirror) return;
     this.seq = Number(p.seq_id) || 0;
     if (Array.isArray(p.hand)) this.mirror.set_my_hand(p.hand);
+    if (Number.isInteger(p.partner_seat) && Array.isArray(p.partner_hand)) {
+      this.mirror.set_partner_hand(p.partner_seat, p.partner_hand);
+    }
     if (p.state) this.mirror.apply_public(p.state);
     this.cb.on_state(this.mirror);
   }
@@ -383,6 +473,9 @@ export class ServerRoom {
   _hand(p) {
     if (!this.mirror || !Array.isArray(p.hand)) return;
     this.mirror.set_my_hand(p.hand);
+    if (Number.isInteger(p.partner_seat) && Array.isArray(p.partner_hand)) {
+      this.mirror.set_partner_hand(p.partner_seat, p.partner_hand);
+    }
     this.cb.on_state(this.mirror);
   }
 }

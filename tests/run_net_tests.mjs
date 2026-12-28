@@ -161,18 +161,40 @@ await test('la sala llena rechaza a quien sobra', async () => {
   const host = new NetworkManager(spy('Ana').cb);
   await host.create('Ana', RuleSettings.classic());
   const made = [];
-  for (const n of ['B', 'C', 'D']) {
+  for (const n of ['B', 'C', 'D', 'E', 'F']) {
     const c = new NetworkManager(spy(n).cb);
     await c.join(host.code, n);
     made.push(c);
     await tick();
   }
-  const s = spy('E');
+  const s = spy('G');
   const extra = new NetworkManager(s.cb);
-  await extra.join(host.code, 'E');
+  await extra.join(host.code, 'G');
   await tick(30);
-  eq(host.seats.length, 4, 'el anfitrion acepto mas de cuatro');
+  eq(host.seats.length, 6, 'el anfitrion no acepto hasta seis');
   ok(s.log.errors.some((t) => t.includes('llena')), 'no aviso de sala llena: ' + s.log.errors.join('; '));
+});
+
+await test('sala de 6 jugadores con 2 humanos y 4 bots arranca y sincroniza', async () => {
+  const { host, clients, spies } = await room(1);
+  host.start(6);                                  // 2 personas + 4 bots
+  await tick(20);
+  eq(host.session.state.player_count, 6, 'sillas');
+  eq(host.session.bot_seats.filter(Boolean).length, 4, 'bots');
+  const botNames = host.seats.filter((s) => s.bot).map((s) => s.name);
+  eq(botNames.join(','), 'Teo,Lia,Max,Sol', 'nombres de bots');
+  ok(spies[1].log.start.length === 1, 'el invitado no arranco');
+
+  await host.broadcast(host.session.start_round());
+  await tick(30);
+
+  const c = clients[0];
+  eq(c.mirror.state.player_count, 6, 'espejo player_count');
+  eq(c.mirror.state.hands[c.me_seat].length, 7, 'mi mano');
+  for (let i = 0; i < 6; i++) {
+    eq(c.mirror.state.hands[i].length, 7, `mano de asiento ${i}`);
+    if (i !== c.me_seat) ok(c.mirror.state.hands[i].every((x) => x.id.startsWith('h')), `filtrada mano ${i}`);
+  }
 });
 
 // ======================================================= 3. partida en linea
@@ -341,6 +363,107 @@ await test('el espejo interpola el reloj pero no inventa eventos', () => {
   m.tick(5);
   eq(Math.round(m.timer), 19, 'el reloj corrio en pausa');
   eq(m.is_bot(0), false);
+});
+
+await test('parejas en red: 2 humanos frente a frente, cartas visibles solo para pareja, victorias y reconexion en curso', async () => {
+  const { host, clients, spies } = await room(1);
+  host.set_teams(true);
+  host.set_pair_humans(true);
+  await tick(20);
+  eq(clients[0].teams, true, 'el invitado ve teams activo');
+  host.start(4);
+  await tick(20);
+  eq(host.session.state.teams, true, 'la sesion arranca en modo parejas');
+  eq(host.me_seat, 0, 'anfitrion en asiento 0');
+  eq(clients[0].me_seat, 2, 'pareja humana sentada enfrente en asiento 2');
+
+  await host.broadcast(host.session.start_round());
+  await tick(30);
+
+  // Privacidad de pareja: Bruno (asiento 2) ve las cartas reales de Ana (asiento 0) y no las de los rivales bots (1 y 3).
+  const brunoMirror = clients[0].mirror;
+  eq(brunoMirror.partner_seat, 0, 'pareja detectada en espejo');
+  eq(brunoMirror.state.hands[0][0].id, host.session.state.hands[0][0].id, 'el compañero ve la mano real');
+  ok(brunoMirror.state.hands[1].every((c) => String(c.id).startsWith('h')), 'rival 1 sigue oculto');
+  ok(brunoMirror.state.hands[3].every((c) => String(c.id).startsWith('h')), 'rival 3 sigue oculto');
+
+  // Victorias acumuladas por pareja sobreviven al regreso a sala.
+  const st = host.session.state;
+  st.current = 0;
+  st.has_drawn = false;
+  st.drawn_card_id = null;
+  const winCard = st.hands[0][0];
+  winCard.color = st.active_color;
+  winCard.type = 0;
+  winCard.value = st.top.is_number ? st.top.value : 5;
+  if (!st.top.is_number) { st.discard[st.discard.length - 1].type = 0; st.discard[st.discard.length - 1].value = 5; }
+  st.hands[0] = [winCard];
+  await host.broadcast(host.session.play_card(0, winCard.id));
+  await tick(20);
+  const wins = host.lobby_info().wins;
+  eq(wins.length, 1, 'hay una entrada de victoria');
+  eq(wins[0].label, 'Ana + Bruno', 'nombre combinado de la pareja');
+  eq(wins[0].wins, 1, 'contador en 1 victoria');
+
+  host.return_to_lobby();
+  await tick(20);
+  eq(clients[0].lobby_info().wins[0].wins, 1, 'el contador sobrevive al volver a la sala');
+
+  // Partida 2 y reconexion por codigo y nombre con partida en curso.
+  host.start(4);
+  await host.broadcast(host.session.start_round());
+  await tick(30);
+  const savedCardId = host.session.state.hands[2][0].id;
+  clients[0].close();
+  await tick(20);
+  ok(host.session.bot_seats[2], 'IA toma el sitio al desconectar');
+
+  const rejoined = new NetworkManager(spy('BrunoRejoin').cb);
+  await rejoined.join(host.code, 'Bruno');
+  await tick(40);
+  eq(rejoined.me_seat, 2, 'recupera su asiento 2 al unirse por codigo con partida en curso');
+  ok(!host.session.bot_seats[2], 'el asiento vuelve a humano al reconectar');
+  eq(rejoined.mirror.state.hands[2][0].id, savedCardId, 'recupera sus cartas reales');
+  eq(rejoined.mirror.state.hands[0][0].id, host.session.state.hands[0][0].id, 'recupera tambien las cartas de su pareja');
+  rejoined.close();
+});
+
+await test('relevo AFK con todos los bots jugando permite volver con resume_play y jugar en turno', async () => {
+  const { host, clients } = await room(1);
+  host.start(4); // 2 humanos (0, 1) + 2 bots (2, 3)
+  await host.broadcast(host.session.start_round());
+  await tick(30);
+
+  // Ambos humanos caen AFK por timeout (ahora los 4 asientos juegan con bot).
+  for (let guard = 0; guard < 12 && (!host.session.is_afk(0) || !host.session.is_afk(1)); guard++) {
+    const ev = host.session.tick(20.5);
+    if (ev.length) await host.broadcast(ev);
+  }
+  ok(host.session.is_afk(0) && host.session.is_afk(1), 'ambos humanos pasan a modo bot por AFK');
+  ok(host.session.bot_seats.every(Boolean), 'los 4 asientos estan jugando como bots');
+
+  // Avanzan varias jugadas en automatico con todos como bots.
+  for (let t = 0; t < 6; t++) {
+    const ev = host.session.tick(1.2);
+    if (ev.length) await host.broadcast(ev);
+  }
+
+  // Invitado envia resume_play y recupera el control humano.
+  clients[0].send_intent('resume_play', {});
+  await tick(30);
+  eq(host.session.is_afk(1), false, 'el invitado dejo de estar AFK');
+  eq(host.session.is_bot(1), false, 'el invitado volvio a humano en anfitrion');
+  eq(clients[0].mirror.is_afk(1), false, 'el espejo del invitado refleja la vuelta');
+
+  // Si es su turno (o al llegar su turno), puede robar/jugar sin bloqueo.
+  host.session.state.current = 1;
+  host.session.state.phase = Phase.PLAYING;
+  host.session.state.has_drawn = false;
+  host.session._rearm();
+  const antes = host.session.state.hands[1].length;
+  clients[0].send_intent('draw', {});
+  await tick(30);
+  eq(host.session.state.hands[1].length, antes + 1, 'el humano vuelve a poder jugar al tomar control');
 });
 
 // ============================================================= Informe

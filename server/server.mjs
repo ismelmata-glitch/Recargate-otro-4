@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { GameSession } from '../src/game_session.js';
 import { RuleSettings } from '../src/rule_settings.js';
-import { Phase } from '../src/game_state.js';
+import { Phase, can_team_mode, team_of, partner_of } from '../src/game_state.js';
 import { public_state, redact, restore } from '../src/public_view.js';
 import { DEFAULT_CARD_STYLE, get_card_style } from '../src/card_styles/index.js';
 import { shipped_files } from '../tools/files.mjs';
@@ -26,6 +26,7 @@ const PORT = Number((process.argv.find((a) => a.startsWith('--port=')) || '').sp
 const SIN_WEB = process.argv.includes('--sin-web');
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const MAX_SEATS = 6;
 const RECONNECT_MS = 60_000;
 const EMPTY_ROOM_MS = 60_000;
 
@@ -46,6 +47,10 @@ class Room {
     this.host = 0;
     this.rules = RuleSettings.classic();
     this.card_style = DEFAULT_CARD_STYLE;
+    this.teams = false;
+    this.pair_humans = true;
+    this.wins = new Map();
+    this._last_win_round = -1;
     this.session = null;
     this.seq = 0;
     this.started = false;
@@ -58,11 +63,54 @@ class Room {
     for (const s of this.seats) if (s && s.connected && s.peer) send(s.peer, method, payload);
   }
 
+  wins_list() {
+    return [...this.wins.values()].sort((a, b) => b.wins - a.wins);
+  }
+
+  _record_win(events) {
+    if (!this.session || !Array.isArray(events)) return;
+    const g = events.find((e) => e && e.type === 'game_over');
+    if (!g) return;
+    const st = this.session.state;
+    if (this._last_win_round === st.round_number) return;
+    this._last_win_round = st.round_number;
+    let key, label;
+    if (st.teams && can_team_mode(st.player_count)) {
+      const wt = team_of(g.winner, st.player_count);
+      const members = [];
+      for (let i = 0; i < st.player_count; i++) if (team_of(i, st.player_count) === wt) members.push(i);
+      const rawNames = members.map((i) => this.seats[i]?.name || `Jugador ${i + 1}`);
+      key = 'team:' + rawNames.map((n) => n.trim().toLowerCase()).sort().join('+');
+      label = rawNames.join(' + ');
+    } else {
+      const wname = this.seats[g.winner]?.name || `Jugador ${g.winner + 1}`;
+      key = 'solo:' + wname.trim().toLowerCase();
+      label = wname;
+    }
+    const prev = this.wins.get(key);
+    this.wins.set(key, { key, label, wins: (prev ? prev.wins : 0) + 1 });
+  }
+
+  _partner_payload(seat) {
+    if (!this.session) return {};
+    const st = this.session.state;
+    if (!st.teams || !can_team_mode(st.player_count)) return {};
+    const ps = partner_of(seat, st.player_count);
+    if (ps < 0) return {};
+    return {
+      partner_seat: ps,
+      partner_hand: st.hands[ps].map((c) => c.to_dict()),
+    };
+  }
+
   lobby_dict() {
     return {
       code: this.code, host: this.host, started: this.started,
       rules: this.rules.to_dict(),
       card_style: this.card_style,
+      teams: this.teams,
+      pair_humans: this.pair_humans,
+      wins: this.wins_list(),
       seats: this.seats.map((s) => ({ name: s.name, is_bot: s.is_bot, connected: s.connected })),
     };
   }
@@ -83,6 +131,7 @@ class Room {
     this.session = null;
     this.started = false;
     this.seq = 0;
+    this._last_win_round = -1;
     this.empty_since = Date.now();
     for (let i = 0; i < this.seats.length; i++) {
       const s = this.seats[i];
@@ -104,9 +153,11 @@ class Room {
    */
   push_events(events) {
     if (!events.length) return;
+    this._record_win(events);
     const seq = ++this.seq;
     const { pub, secrets } = redact(events);
     const estado = public_state(this.session);
+    const wins = this.wins_list();
     for (let i = 0; i < this.seats.length; i++) {
       const s = this.seats[i];
       if (!s || !s.connected || !s.peer) continue;
@@ -118,6 +169,8 @@ class Room {
         events: restore(pub, secrets[i] || []),
         state: estado,
         hand: this.session.state.hands[i].map((c) => c.to_dict()),
+        wins,
+        ...this._partner_payload(i),
       });
     }
     if (this.session && (this.session.state.phase === Phase.ROUND_OVER
@@ -128,7 +181,10 @@ class Room {
     const s = this.seats[seat];
     if (!s || !s.connected || !s.peer || !this.session) return;
     send(s.peer, 'rpc_sync_private_hand', {
-      seat, hand: this.session.state.hands[seat].map((c) => c.to_dict()), seq_id: this.seq,
+      seat,
+      hand: this.session.state.hands[seat].map((c) => c.to_dict()),
+      seq_id: this.seq,
+      ...this._partner_payload(seat),
     });
   }
 
@@ -142,7 +198,9 @@ class Room {
       names: this.seats.map((x) => x.name),
       rules: this.rules.to_dict(),
       card_style: this.card_style,
+      wins: this.wins_list(),
       seat,
+      ...this._partner_payload(seat),
     });
   }
 
@@ -284,10 +342,39 @@ function handle(peer, method, p) {
     case 'rpc_request_join_room': {
       const room = rooms.get(String(p.code || '').toUpperCase());
       if (!room) return error(peer, 'no_room', 'Esa sala no existe.');
-      if (room.started) return error(peer, 'started', 'La partida ya ha empezado.');
-      if (room.seats.length >= 4) return error(peer, 'full', 'La sala esta llena.');
+      const reqName = String(p.name || '').trim().slice(0, 16);
+      const reqNameLow = reqName.toLowerCase();
+      let reclaim = -1;
+      if (typeof p.token === 'string' && p.token) {
+        reclaim = room.seats.findIndex((s) => s && !s.is_bot && !s.connected && s.token === p.token);
+      }
+      if (reclaim < 0 && reqNameLow) {
+        reclaim = room.seats.findIndex((s) => s && !s.is_bot && !s.connected
+          && String(s.name || '').trim().toLowerCase() === reqNameLow);
+      }
+      if (reclaim >= 0) {
+        const s = room.seats[reclaim];
+        s.peer = peer;
+        s.connected = true;
+        s.disconnect_at = 0;
+        if (room.session) {
+          room.session.set_bot(reclaim, false);
+          if (room.session.is_afk(reclaim)) {
+            room.push_events(room.session.resume_human(reclaim));
+          }
+        }
+        send(peer, 'rpc_room_token', { token: s.token, code: room.code, seat: reclaim });
+        room.sync_lobby();
+        if (room.session) {
+          room.send_full_state(reclaim);
+          room.send_private_hand(reclaim);
+        }
+        return;
+      }
+      if (room.started || room.session) return error(peer, 'started', 'La partida ya ha empezado.');
+      if (room.seats.length >= MAX_SEATS) return error(peer, 'full', 'La sala esta llena.');
       const seat = room.seats.length;
-      room.seats.push({ token: crypto.randomUUID(), peer, name: String(p.name || `Jugador ${seat + 1}`).slice(0, 16), is_bot: false, connected: true });
+      room.seats.push({ token: crypto.randomUUID(), peer, name: reqName || `Jugador ${seat + 1}`, is_bot: false, connected: true });
       send(peer, 'rpc_room_token', { token: room.seats[seat].token, code: room.code, seat });
       room.sync_lobby();
       return;
@@ -297,10 +384,13 @@ function handle(peer, method, p) {
       if (!room) return error(peer, 'no_room', 'Esa sala no existe.');
       const i = room.seats.findIndex((s) => s.token === p.token);
       if (i < 0) return error(peer, 'no_seat', 'Token invalido.');
-      if (Date.now() - (room.seats[i].disconnect_at || 0) > RECONNECT_MS) return error(peer, 'expired', 'Se agoto el tiempo para volver.');
       room.seats[i].peer = peer;
       room.seats[i].connected = true;
-      if (room.session?.is_afk(i)) room.push_events(room.session.resume_human(i));
+      room.seats[i].disconnect_at = 0;
+      if (room.session) {
+        room.session.set_bot(i, false);
+        if (room.session.is_afk(i)) room.push_events(room.session.resume_human(i));
+      }
       // Se le recuerda en que asiento estaba. Quien vuelve no ha pasado por el
       // vestibulo en esta conexion: sin esto, lo primero que recibe es la lista
       // de la sala y montaria su espejo sin saber cual de las manos es la suya.
@@ -330,26 +420,90 @@ function handle(peer, method, p) {
       room.sync_lobby();
       if (room.started) room.broadcast('rpc_sync_card_style', { card_style: room.card_style });
       return;
+    case 'rpc_request_set_teams':
+      if (seat !== room.host || room.started) return;
+      room.teams = !!p.teams;
+      room.sync_lobby();
+      return;
+    case 'rpc_request_set_pair_humans':
+      if (seat !== room.host || room.started) return;
+      room.pair_humans = !!p.pair_humans;
+      room.sync_lobby();
+      return;
+    case 'rpc_request_swap_seats': {
+      if (seat !== room.host || room.started) return;
+      const a = p.a | 0, b = p.b | 0;
+      if (a === b || a < 0 || b < 0 || a >= room.seats.length || b >= room.seats.length) return;
+      const tmp = room.seats[a];
+      room.seats[a] = room.seats[b];
+      room.seats[b] = tmp;
+      if (room.host === a) room.host = b;
+      else if (room.host === b) room.host = a;
+      for (let i = 0; i < room.seats.length; i++) {
+        const s = room.seats[i];
+        if (s && s.connected && s.peer) {
+          send(s.peer, 'rpc_room_token', { token: s.token, code: room.code, seat: i });
+        }
+      }
+      room.sync_lobby();
+      return;
+    }
     case 'rpc_request_start': {
       if (seat !== room.host || room.started) return;
       // Quien manda elige cuantos se sientan; los huecos los llenan bots, igual
       // que en la sala del navegador.
-      const n = Math.max(2, Math.min(4, (p.player_count | 0) || room.seats.length));
-      if (room.seats.length < 1) return error(peer, 'too_few', 'Hacen falta al menos 2 participantes.');
-      const bot_names = ['Nina', 'Teo', 'Lia'];
-      while (room.seats.length < n) {
-        room.seats.push({
-          token: crypto.randomUUID(), peer: null, is_bot: true, connected: false,
-          name: bot_names[room.seats.length - 1] || `Bot ${room.seats.length}`,
-        });
+      const humans = room.seats.filter((s) => s && !s.is_bot);
+      if (humans.length < 1) return error(peer, 'too_few', 'Hacen falta al menos 2 participantes.');
+      let n = Math.max(2, Math.min(MAX_SEATS, (p.player_count | 0) || humans.length));
+      if (room.teams) {
+        n = (n === 6 || humans.length > 4) ? 6 : 4;
       }
-      room.seats.length = Math.max(n, room.seats.length);
+      const bot_names = ['Nina', 'Teo', 'Lia', 'Max', 'Sol'];
+      const hostObj = room.seats[room.host];
+      let arranged;
+      if (room.teams && room.pair_humans && humans.length === 2) {
+        arranged = new Array(n).fill(null);
+        arranged[0] = humans[0];
+        arranged[n >> 1] = humans[1];
+        let bi = 0;
+        for (let i = 0; i < n; i++) {
+          if (!arranged[i]) {
+            arranged[i] = {
+              token: crypto.randomUUID(), peer: null, is_bot: true, connected: false,
+              name: bot_names[bi] || `Bot ${bi + 1}`,
+            };
+            bi++;
+          }
+        }
+      } else {
+        arranged = humans.slice(0, n);
+        while (arranged.length < n) {
+          arranged.push({
+            token: crypto.randomUUID(), peer: null, is_bot: true, connected: false,
+            name: bot_names[arranged.length - 1] || `Bot ${arranged.length}`,
+          });
+        }
+      }
+      room.seats = arranged;
+      if (hostObj) {
+        const hi = room.seats.indexOf(hostObj);
+        if (hi >= 0) room.host = hi;
+      }
+      for (let i = 0; i < room.seats.length; i++) {
+        const s = room.seats[i];
+        if (s && s.connected && s.peer) {
+          send(s.peer, 'rpc_room_token', { token: s.token, code: room.code, seat: i });
+        }
+      }
+      const activeTeams = !!(room.teams && can_team_mode(room.seats.length));
+      room._last_win_round = -1;
       room.session = new GameSession({
         player_count: room.seats.length,
         rules: room.rules,
         names: room.seats.map((s) => s.name),
         bot_seats: room.seats.map((s) => !!s.is_bot || !s.connected),
         auto_bot_on_timeout: true,
+        teams: activeTeams,
       });
       room.started = true;
       room.seq = 0;
@@ -360,6 +514,7 @@ function handle(peer, method, p) {
     case 'rpc_request_next_round': {
       // La ronda siguiente la lanza quien manda, nadie mas.
       if (seat !== room.host || !room.session) return;
+      if (room.session.is_afk(seat)) room.session.resume_human(seat);
       const ev = room.session.next_round();
       if (!ev.length) return;
       room.started = true;
@@ -368,10 +523,21 @@ function handle(peer, method, p) {
       return;
     }
     case 'rpc_request_return_lobby': {
-      // Solo quien manda puede devolver a toda la sala al vestibulo, y solo
-      // cuando la partida no esta en curso.
-      if (seat !== room.host || room.started) return;
-      room.return_to_lobby();
+      const ended = !room.started || !room.session
+        || room.session.state.phase === Phase.GAME_OVER
+        || room.session.state.phase === Phase.ROUND_OVER;
+      if (!ended) return error(peer, 'in_progress', 'La partida sigue en curso.');
+      if (seat === room.host) {
+        room.return_to_lobby();
+        return;
+      }
+      // Si el cliente quedo desincronizado y se creia anfitrion, devuelvelo al
+      // menos a el al vestibulo con su asiento real tras acabar la partida.
+      const s = room.seats[seat];
+      if (s && s.connected && s.peer) {
+        send(s.peer, 'rpc_room_token', { token: s.token, code: room.code, seat });
+        send(s.peer, 'rpc_return_lobby', room.lobby_dict());
+      }
       return;
     }
     case 'rpc_request_jump_in': return room.push_events(room.session?.jump_in(seat, String(p.card_id)) || []);
@@ -397,6 +563,10 @@ function handle(peer, method, p) {
       // fecha, el socket se cierra despues con el peer ya a null, y al volver
       // el servidor cree que la espera venia de 1970 y lo da por caducado.
       room.seats[seat].disconnect_at = Date.now();
+      if (seat === room.host) {
+        const next = room.seats.findIndex((s) => s && s.connected && !s.is_bot);
+        if (next >= 0) room.host = next;
+      }
       room.sync_lobby();
       return;
     }

@@ -7,8 +7,8 @@ const $ = (id) => document.getElementById(id);
 
 // Caras de los asientos. La primera es la de quien juega, y los rivales van
 // cogiendo las siguientes; el color del marco los separa de un vistazo.
-const FACES = ['🙂', '🐸', '🐨', '🦊'];
-const SKINS = ['', 'blue', 'olive', 'red'];
+const FACES = ['🙂', '🐸', '🐨', '🦊', '🐼', '🦁'];
+const SKINS = ['', 'blue', 'olive', 'red', 'purple', 'amber'];
 
 export class Hud {
   constructor(world, callbacks) {
@@ -21,6 +21,13 @@ export class Hud {
     this.avatars_el = $('avatars');
     this.turn_glow = $('turn-glow');
     this._was_my_turn = false;
+    this._last_timer = '';
+    this._last_banner = null;
+    this._last_banner_turn = false;
+    this._last_uno = null;
+    this._last_pass = null;
+    this._last_afk = null;
+    this._last_deck_hint = null;
     this.toast_el = $('toast');
     this.burst_el = $('uno-burst');
     this.banner_el = $('banner');
@@ -44,15 +51,18 @@ export class Hud {
   }
 
   // ------------------------------------------------------------- avatares
-  set_players(names, seat_count, me = 0, faces = []) {
+  set_players(names, seat_count, me = 0, faces = [], partner_seat = -1) {
     this.me = me;
     this.names = names.slice();
     this.avatars_el.innerHTML = '';
+    this.avatars_el.classList.toggle('many-seats', seat_count >= 5);
+    this.avatars_el.dataset.seats = String(seat_count);
     this.pins = [];
     for (let i = 0; i < seat_count; i++) {
       const pin = document.createElement('div');
       pin.className = 'avatar-pin';
       pin.classList.toggle('is-me', i === me);
+      pin.classList.toggle('is-partner', i === partner_seat);
       const box = document.createElement('div');
       // El color depende de la silla vista desde aqui, no del indice: asi quien
       // juega lleva siempre el mismo marco aunque cambie de asiento en la sala.
@@ -73,34 +83,75 @@ export class Hud {
         if (pin.classList.contains('pickable')) this.cb.on_avatar?.(i);
       });
       this.avatars_el.appendChild(pin);
-      this.pins.push({ pin, box, count, tag });
+      this.pins.push({
+        pin, box, count, tag,
+        _lx: -9999, _ly: -9999,
+        _count: 0, _turn: false, _elim: false, _pickable: false, _afk: false, _deg: -1,
+      });
     }
     this.layout_avatars();
   }
 
   /** Lleva cada pin al punto de pantalla que le toca en este encuadre. */
   layout_avatars() {
-    this.pins.forEach((p, i) => {
+    for (let i = 0; i < this.pins.length; i++) {
+      const p = this.pins[i];
       const s = this.world.seat_screen_position(i);
-      p.pin.style.left = `${s.x}px`;
-      p.pin.style.top = `${s.y}px`;
-    });
+      const rx = Math.round(s.x * 2) * 0.5;
+      const ry = Math.round(s.y * 2) * 0.5;
+      if (Math.abs(rx - p._lx) >= 0.5 || Math.abs(ry - p._ly) >= 0.5) {
+        p._lx = rx;
+        p._ly = ry;
+        p.pin.style.left = `${rx}px`;
+        p.pin.style.top = `${ry}px`;
+      }
+    }
   }
 
   set_avatar(i, { count, turn, elim, pickable, afk, timer }) {
     const p = this.pins[i];
     if (!p) return;
-    p.count.textContent = String(count);
-    p.box.classList.toggle('active-turn', !!turn);
-    p.pin.classList.toggle('turn', !!turn);
-    p.pin.classList.toggle('elim', !!elim);
-    p.pin.classList.toggle('pickable', !!pickable);
-    p.pin.classList.toggle('afk', !!afk);
-    // El aro del turno es un degradado conico: el angulo marca lo que queda.
-    const deg = timer && timer.total > 0 && timer.left >= 0
+    const cVal = Number(count) || 0;
+    const tVal = !!turn;
+    const eVal = !!elim;
+    const pkVal = !!pickable;
+    if (cVal !== p._count) {
+      p._count = cVal;
+      p.count.textContent = String(cVal);
+    }
+    if (tVal !== p._turn) {
+      p._turn = tVal;
+      p.box.classList.toggle('active-turn', tVal);
+      p.pin.classList.toggle('turn', tVal);
+    }
+    if (eVal !== p._elim) {
+      p._elim = eVal;
+      p.pin.classList.toggle('elim', eVal);
+    }
+    if (pkVal !== p._pickable) {
+      p._pickable = pkVal;
+      p.pin.classList.toggle('pickable', pkVal);
+    }
+    const isPartner = p.pin.classList.contains('is-partner');
+    if (this.world.set_seat_state) {
+      this.world.set_seat_state(i, { turn: tVal, elim: eVal, partner: isPartner });
+    }
+    if (afk !== undefined) {
+      const aVal = !!afk;
+      if (aVal !== p._afk) {
+        p._afk = aVal;
+        p.pin.classList.toggle('afk', aVal);
+      }
+    }
+    // Cuantiza a pasos de 2 grados para evitar repintar el aro conico 60 veces por segundo.
+    const rawDeg = timer && timer.total > 0 && timer.left >= 0
       ? Math.max(0, Math.min(1, timer.left / timer.total)) * 360
       : 360;
-    p.box.style.setProperty('--turn-deg', `${deg}deg`);
+    const deg = Math.round(rawDeg / 2) * 2;
+    if (deg !== p._deg) {
+      p._deg = deg;
+      p.box.style.setProperty('--turn-deg', `${deg}deg`);
+    }
   }
 
   /** Globo de texto sobre un avatar. */
@@ -127,14 +178,19 @@ export class Hud {
 
   // ------------------------------------------------------------- avisos
   set_banner(text, is_my_turn = false) {
-    this.banner_el.classList.toggle('hidden', !text);
-    this.banner_el.classList.toggle('my-turn', !!(text && is_my_turn));
-    if (text) this.banner_el.textContent = text;
+    const nextText = text || '';
+    const nextTurn = !!(nextText && is_my_turn);
+    if (this._last_banner === nextText && this._last_banner_turn === nextTurn) return;
+    this._last_banner = nextText;
+    this._last_banner_turn = nextTurn;
+    this.banner_el.classList.toggle('hidden', !nextText);
+    this.banner_el.classList.toggle('my-turn', nextTurn);
+    if (nextText) this.banner_el.textContent = nextText;
   }
 
   set_my_turn_cue(on) {
     const active = !!on;
-    if (this.turn_glow) this.turn_glow.classList.toggle('hidden', !active);
+    if (this.turn_glow && active !== this._was_my_turn) this.turn_glow.classList.toggle('hidden', !active);
     if (active && !this._was_my_turn) {
       this.burst('¡TU TURNO!');
       if (this.banner_el && !this.banner_el.classList.contains('hidden')) {
@@ -147,7 +203,10 @@ export class Hud {
   }
 
   set_timer(text) {
-    this.timer_el.textContent = text || '';
+    const v = text || '';
+    if (v === this._last_timer) return;
+    this._last_timer = v;
+    this.timer_el.textContent = v;
   }
 
   toast(text, ms = 1900) {
@@ -182,24 +241,37 @@ export class Hud {
   }
 
   set_deck_hint(show) {
-    this.deck_hint.classList.toggle('hidden', !show);
-    if (!show) return;
+    const on = !!show;
+    if (on === this._last_deck_hint && !on) return;
+    this._last_deck_hint = on;
+    this.deck_hint.classList.toggle('hidden', !on);
+    if (!on) return;
     const s = this.world.deck_screen_position();
-    this.deck_hint.style.left = `${s.x}px`;
-    this.deck_hint.style.top = `${s.y + 54}px`;
+    this.deck_hint.style.left = `${Math.round(s.x)}px`;
+    this.deck_hint.style.top = `${Math.round(s.y + 54)}px`;
   }
 
   // ------------------------------------------------------------- botones
   set_uno(mode) {
+    if (mode === this._last_uno) return;
+    this._last_uno = mode;
     this.uno_btn.classList.toggle('hot', mode === 'hot');
     this.uno_btn.classList.toggle('catch', mode === 'catch');
   }
 
-  set_pass(v) { this.pass_btn.classList.toggle('hidden', !v); }
+  set_pass(v) {
+    const on = !!v;
+    if (on === this._last_pass) return;
+    this._last_pass = on;
+    this.pass_btn.classList.toggle('hidden', !on);
+  }
 
   set_afk_bar(show) {
+    const on = !!show;
+    if (on === this._last_afk) return;
+    this._last_afk = on;
     const el = $('afk-bar');
-    if (el) el.classList.toggle('hidden', !show);
+    if (el) el.classList.toggle('hidden', !on);
   }
 
   // ------------------------------------------------------------- modales

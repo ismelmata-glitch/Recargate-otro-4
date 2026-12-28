@@ -9,10 +9,11 @@ export const TURN_SECONDS = 20;
 export const CHOICE_SECONDS = 10;
 
 export class GameSession {
-  constructor({ player_count = 2, rules = null, seed = null, bot_seats = null, names = null, auto_bot_on_timeout = false } = {}) {
+  constructor({ player_count = 2, rules = null, seed = null, bot_seats = null, names = null, auto_bot_on_timeout = false, teams = false } = {}) {
     this.seed = (seed === null || seed === undefined) ? Rng.randomSeed() : seed;
     this.rules = rules ? rules.clone() : RuleSettings.classic();
     this.state = new GameState(player_count, this.seed);
+    this.state.teams = !!teams;
     this.engine = new RulesEngine(this.rules);
     this.bot_rng = new Rng((this.seed ^ 0x9e3779b9) >>> 0);
     this.bot = new BotAI(this.bot_rng);

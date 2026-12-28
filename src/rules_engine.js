@@ -1,7 +1,7 @@
 // RulesEngine: valida intenciones, modifica el GameState y devuelve eventos.
 // Logica pura: ni nodos, ni UI, ni red. Seccion 6 del documento.
 import { CardColor, CardType, COLOR_PRIORITY, COLOR_LABELS } from './card_data.js';
-import { GameState, Phase } from './game_state.js';
+import { GameState, Phase, can_team_mode, team_of } from './game_state.js';
 import { RuleSettings, DeckType } from './rule_settings.js';
 import { build_deck, deck_size } from './deck_builder.js';
 
@@ -692,7 +692,15 @@ export class RulesEngine {
   }
 
   fewest_cards_rival(state, player) {
+    const isTeams = !!(state.teams && can_team_mode(state.player_count));
+    const myTeam = isTeams ? team_of(player, state.player_count) : -1;
     let best = -1, bestN = Infinity;
+    for (const p of state.active_players) {
+      if (p === player) continue;
+      if (isTeams && team_of(p, state.player_count) === myTeam) continue;
+      if (state.hands[p].length < bestN) { bestN = state.hands[p].length; best = p; }
+    }
+    if (best >= 0) return best;
     for (const p of state.active_players) {
       if (p === player) continue;
       if (state.hands[p].length < bestN) { bestN = state.hands[p].length; best = p; }
@@ -782,7 +790,12 @@ export class RulesEngine {
     if (state.uno_window && state.uno_window.player === p) state.uno_window = null;
     ev.push({ type: 'player_eliminated', player: p, returned: returned.length });
     const alive = state.active_players;
-    if (alive.length === 1) this._endRound(state, alive[0], ev);
+    if (state.teams && can_team_mode(state.player_count)) {
+      const aliveTeams = new Set(alive.map((q) => team_of(q, state.player_count)));
+      if (aliveTeams.size <= 1 && alive.length > 0) this._endRound(state, alive[0], ev);
+    } else if (alive.length === 1) {
+      this._endRound(state, alive[0], ev);
+    }
   }
 
   _afterElimination(state, p, ev) {
@@ -798,13 +811,27 @@ export class RulesEngine {
   }
 
   _endRound(state, winner, ev) {
+    const isTeams = !!(state.teams && can_team_mode(state.player_count));
+    const winTeam = isTeams ? team_of(winner, state.player_count) : -1;
     let pts = 0;
+    const teamMembers = [];
     for (let p = 0; p < state.player_count; p++) {
-      if (p === winner) continue;
+      if (isTeams) {
+        if (team_of(p, state.player_count) === winTeam) {
+          teamMembers.push(p);
+          continue;
+        }
+      } else if (p === winner) {
+        continue;
+      }
       for (const c of state.hands[p]) pts += c.points;
     }
     pts += 100 * state.eliminated_this_round;
-    state.scores[winner] += pts;
+    if (isTeams) {
+      for (const p of teamMembers) state.scores[p] += pts;
+    } else {
+      state.scores[winner] += pts;
+    }
     state.last_round_points = pts;
     state.winner = winner;
     state.uno_window = null;
@@ -813,9 +840,26 @@ export class RulesEngine {
     const wp = this.rules.win_points;
     const done = wp === 0 || state.scores[winner] >= wp;
     state.phase = done ? Phase.GAME_OVER : Phase.ROUND_OVER;
-    ev.push({ type: 'round_over', winner, points: pts, scores: state.scores.slice(),
-      hands: state.hands.map((h) => h.length) });
-    if (done) ev.push({ type: 'game_over', winner, scores: state.scores.slice() });
+    ev.push({
+      type: 'round_over',
+      winner,
+      winner_team: winTeam,
+      team_members: isTeams ? teamMembers : [winner],
+      teams: isTeams,
+      points: pts,
+      scores: state.scores.slice(),
+      hands: state.hands.map((h) => h.length),
+    });
+    if (done) {
+      ev.push({
+        type: 'game_over',
+        winner,
+        winner_team: winTeam,
+        team_members: isTeams ? teamMembers : [winner],
+        teams: isTeams,
+        scores: state.scores.slice(),
+      });
+    }
     return ev;
   }
 }

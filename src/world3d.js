@@ -17,6 +17,10 @@ import {
   make_sky_tex, PLANET_R, TABLE_TOP_Y,
 } from './scenarios/index.js';
 import { hand_card_slot, hand_hover_pose } from './hand_layout.js';
+import {
+  SEAT_LAYOUTS, SLOT, SEAT_HEX, PAD_RADIUS, PAD_THICKNESS,
+  default_opp_scale, opp_fan_spread, seat_pad_pose, seat_fan_pose,
+} from './seat_layout.js';
 
 const CENTER_RING_Y = -0.14;
 const DISCARD_BASE_Y = -0.05;
@@ -34,11 +38,11 @@ const DISCARD_STEP_Y = 0.026;
 const SKIP_HEIGHT = 2.05;
 const MAX_DISCARD_SHOWN = 7;
 // Medio mundo util: hasta aqui llegan los abanicos de los rivales y el mazo.
-const ANCHO_UTIL = 6.9;
-// Posicion de reposo de la camara. Mas cerca que en la referencia: el centro
-// del tablero se lee mejor y el planeta llena mas la pantalla.
-const CAM_Y = 8.1;
-const CAM_Z = 12.1;
+const ANCHO_UTIL = 6.65;
+// Posicion de reposo de la camara: ligeramente retirada para encuadrar toda la
+// mesa o la curvatura del planeta con todos los jugadores apoyados en su lugar.
+const CAM_Y = 9.5;
+const CAM_Z = 14.2;
 const BASE_DIST = Math.hypot(CAM_Y, CAM_Z);
 // Plano a media altura por el que viaja una carta mientras se la arrastra:
 // asi va siempre justo debajo del dedo, sin hundirse en el planeta.
@@ -65,22 +69,18 @@ function ordenar_mano(cards) {
 }
 const MAX_OPP_CARDS = 6;
 
-// Los asientos de la referencia: yo abajo, y hasta tres rivales repartidos.
-const SEAT_LAYOUTS = {
-  1: ['bottom'],
-  2: ['bottom', 'top'],
-  3: ['bottom', 'left', 'right'],
-  4: ['bottom', 'left', 'top', 'right'],
-};
-const SLOT = { bottom: 0, top: 1, left: 2, right: 3 };
-// De donde cuelga cada pin de avatar en el mundo. Se proyectan a pantalla cada
-// cuadro, asi que siguen a la camara sin que nadie los recoloque a mano.
-const AVATAR_AT = [
-  new THREE.Vector3(-5.3, 0.30, 5.4),
-  new THREE.Vector3(-1.4, 1.8, -5.45),
-  new THREE.Vector3(-6.4, 1.2, -0.5),
-  new THREE.Vector3(6.4, 1.2, -0.5),
-];
+const PAD_BASE_GEO = new THREE.CylinderGeometry(PAD_RADIUS, PAD_RADIUS + 0.06, PAD_THICKNESS, 24);
+PAD_BASE_GEO.userData.compartida = true;
+const PAD_RIM_GEO = new THREE.TorusGeometry(PAD_RADIUS + 0.015, 0.035, 8, 28);
+PAD_RIM_GEO.userData.compartida = true;
+const PAD_SHADOW_GEO = new THREE.CircleGeometry(PAD_RADIUS + 0.16, 24);
+PAD_SHADOW_GEO.userData.compartida = true;
+const PAD_BASE_MAT = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72, metalness: 0.15 });
+PAD_BASE_MAT.userData.compartida = true;
+const PAD_SHADOW_MAT = new THREE.MeshBasicMaterial({
+  color: 0x020617, transparent: true, opacity: 0.34, depthWrite: false,
+});
+PAD_SHADOW_MAT.userData.compartida = true;
 
 // --------------------------------------------------------------- tweens
 const Easing = {
@@ -133,6 +133,41 @@ const CORE_MAT = new THREE.MeshBasicMaterial({
   color: 0xe6ecf2, side: THREE.FrontSide,
   polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2,
 });
+const _v3 = new THREE.Vector3();
+const _v3b = new THREE.Vector3();
+const _upY = new THREE.Vector3(0, 1, 0);
+const _rightX = new THREE.Vector3(1, 0, 0);
+const _qSurf = new THREE.Quaternion();
+const _qYaw = new THREE.Quaternion();
+const _qTilt = new THREE.Quaternion();
+
+const BACK_MAT = new THREE.MeshBasicMaterial({ map: back_texture(), side: THREE.FrontSide });
+BACK_MAT.userData.compartida = true;
+const HL_PULSE_MAT = new THREE.MeshBasicMaterial({
+  map: highlight_texture(), transparent: true, opacity: 0.9, depthWrite: false, side: THREE.FrontSide,
+});
+HL_PULSE_MAT.userData.compartida = true;
+const HL_HOVER_MAT = new THREE.MeshBasicMaterial({
+  map: highlight_texture(), transparent: true, opacity: 1.0, depthWrite: false, side: THREE.FrontSide,
+});
+HL_HOVER_MAT.userData.compartida = true;
+const FRONT_MATS = new Map();
+
+function front_mat_key(card) {
+  return `${card.color}_${card.type}_${card.value}`;
+}
+
+function get_front_mat(card) {
+  const key = front_mat_key(card);
+  let mat = FRONT_MATS.get(key);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ map: front_texture(card), side: THREE.FrontSide });
+    mat.userData.compartida = true;
+    mat.userData.cardRef = card;
+    FRONT_MATS.set(key, mat);
+  }
+  return mat;
+}
 
 function beams_canvas() {
   const c = document.createElement('canvas'); c.width = 512; c.height = 512;
@@ -184,6 +219,7 @@ function holo_spec(card) {
 /** Dibuja el simbolo/numero luminoso con aro holografico y lineas de escaneo. */
 function paint_holo_emblem(canvas, spec, hex) {
   const S = canvas.width;
+  const k = S / 512;
   const cx = S / 2;
   const cy = spec.sub ? S * 0.44 : S * 0.5;
   const g = canvas.getContext('2d');
@@ -206,7 +242,7 @@ function paint_holo_emblem(canvas, spec, hex) {
   g.lineCap = 'round';
   const rOuter = S * 0.405;
   g.strokeStyle = 'rgba(10, 18, 30, 0.35)';
-  g.lineWidth = 13;
+  g.lineWidth = 13 * k;
   for (let i = 0; i < 3; i++) {
     const a0 = i * (Math.PI * 2 / 3) + 0.18;
     g.beginPath();
@@ -215,8 +251,8 @@ function paint_holo_emblem(canvas, spec, hex) {
   }
   g.strokeStyle = hex;
   g.shadowColor = hex;
-  g.shadowBlur = 18;
-  g.lineWidth = 7;
+  g.shadowBlur = 18 * k;
+  g.lineWidth = 7 * k;
   for (let i = 0; i < 3; i++) {
     const a0 = i * (Math.PI * 2 / 3) + 0.18;
     g.beginPath();
@@ -224,8 +260,8 @@ function paint_holo_emblem(canvas, spec, hex) {
     g.stroke();
   }
   g.strokeStyle = 'rgba(255,255,255,0.88)';
-  g.shadowBlur = 8;
-  g.lineWidth = 2.5;
+  g.shadowBlur = 8 * k;
+  g.lineWidth = 2.5 * k;
   for (let i = 0; i < 3; i++) {
     const a0 = i * (Math.PI * 2 / 3) + 0.24;
     g.beginPath();
@@ -243,9 +279,9 @@ function paint_holo_emblem(canvas, spec, hex) {
       g.save();
       g.lineCap = 'round';
       g.strokeStyle = stroke;
-      g.lineWidth = width;
+      g.lineWidth = width * k;
       g.shadowColor = blur ? hex : 'transparent';
-      g.shadowBlur = blur;
+      g.shadowBlur = blur * k;
       g.beginPath();
       g.arc(cx, cy, r, 0, Math.PI * 2);
       g.stroke();
@@ -259,43 +295,43 @@ function paint_holo_emblem(canvas, spec, hex) {
     drawGlyph(hex, 42, 26);
     drawGlyph('#f4fbff', 17, 10);
   } else {
-    const px = spec.text.length >= 3 ? 170 : spec.text.length === 2 ? 210 : 260;
+    const px = Math.round((spec.text.length >= 3 ? 170 : spec.text.length === 2 ? 210 : 260) * k);
     g.save();
     g.font = `900 ${px}px "Fredoka", "Inter", system-ui, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.lineJoin = 'round';
     g.strokeStyle = 'rgba(8, 16, 28, 0.55)';
-    g.lineWidth = 34;
-    g.strokeText(spec.text, cx, cy + 6);
+    g.lineWidth = 34 * k;
+    g.strokeText(spec.text, cx, cy + 6 * k);
     g.strokeStyle = hex;
     g.shadowColor = hex;
-    g.shadowBlur = 24;
-    g.lineWidth = 22;
-    g.strokeText(spec.text, cx, cy + 6);
+    g.shadowBlur = 24 * k;
+    g.lineWidth = 22 * k;
+    g.strokeText(spec.text, cx, cy + 6 * k);
     g.fillStyle = '#f4fbff';
-    g.shadowBlur = 12;
-    g.fillText(spec.text, cx, cy + 6);
+    g.shadowBlur = 12 * k;
+    g.fillText(spec.text, cx, cy + 6 * k);
     g.restore();
   }
 
   if (spec.sub) {
     const sy = S * 0.855;
     g.save();
-    g.font = '900 56px "Fredoka", "Inter", system-ui, sans-serif';
+    g.font = `900 ${Math.round(56 * k)}px "Fredoka", "Inter", system-ui, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.lineJoin = 'round';
     g.strokeStyle = 'rgba(8, 16, 28, 0.65)';
-    g.lineWidth = 18;
+    g.lineWidth = 18 * k;
     g.strokeText(spec.sub, cx, sy);
     g.strokeStyle = hex;
     g.shadowColor = hex;
-    g.shadowBlur = 16;
-    g.lineWidth = 10;
+    g.shadowBlur = 16 * k;
+    g.lineWidth = 10 * k;
     g.strokeText(spec.sub, cx, sy);
     g.fillStyle = '#f4fbff';
-    g.shadowBlur = 6;
+    g.shadowBlur = 6 * k;
     g.fillText(spec.sub, cx, sy);
     g.restore();
   }
@@ -304,7 +340,9 @@ function paint_holo_emblem(canvas, spec, hex) {
   g.save();
   g.globalCompositeOperation = 'destination-out';
   g.fillStyle = 'rgba(0,0,0,0.22)';
-  for (let y = 0; y < S; y += 8) g.fillRect(0, y, S, 2);
+  const step = Math.max(4, Math.round(8 * k));
+  const bar = Math.max(1, Math.round(2 * k));
+  for (let y = 0; y < S; y += step) g.fillRect(0, y, S, bar);
   g.restore();
 }
 
@@ -368,15 +406,15 @@ export class World3D {
     this.scene = new THREE.Scene();
     const isSoftwareGl = detect_software_gl();
     this.renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = false;
     container.appendChild(this.renderer.domElement);
     this.canvas = this.renderer.domElement;
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 1.0, 95);
-    this.base_pos = new THREE.Vector3(0, 9.2, 13.8);
-    this.base_look = new THREE.Vector3(0, 0.35, -0.4);
+    this.base_pos = new THREE.Vector3(0, CAM_Y, CAM_Z);
+    this.base_look = new THREE.Vector3(0, 0.05, -0.45);
     this.cam_pos = this.base_pos.clone();
     this.cam_look = this.base_look.clone();
     this.parallax = new THREE.Vector2(0, 0);
@@ -527,11 +565,11 @@ export class World3D {
     this.scene.add(this.arrow_ring);
 
     this.tri = new THREE.Mesh(
-      new THREE.ConeGeometry(0.32, 0.6, 4),
+      new THREE.ConeGeometry(0.24, 0.46, 4),
       new THREE.MeshBasicMaterial({ color: 0xe52521, transparent: true, opacity: 0.95, depthWrite: false }),
     );
     this.tri.rotation.z = Math.PI;
-    this.tri.position.set(0, 0.65, -RING_RADIUS - 0.35);
+    this.tri.position.set(0, 0.22, -RING_RADIUS + 0.14);
     this.tri.renderOrder = 96;
     this.scene.add(this.tri);
 
@@ -548,8 +586,8 @@ export class World3D {
     this.holo_time = 0;
     this.holo_color = new THREE.Color(FACE_HEX[CardColor.RED]);
     this.holo_canvas = document.createElement('canvas');
-    this.holo_canvas.width = 512;
-    this.holo_canvas.height = 512;
+    this.holo_canvas.width = 256;
+    this.holo_canvas.height = 256;
     paint_holo_emblem(this.holo_canvas, holo_spec(null), FACE_HEX[CardColor.RED]);
     this.holo_tex = new THREE.CanvasTexture(this.holo_canvas);
     this.holo_tex.colorSpace = THREE.SRGBColorSpace;
@@ -767,7 +805,7 @@ export class World3D {
     this.deck_group.add(block);
     this.deck_block = block;
 
-    const top = new THREE.Mesh(FACE_GEO, new THREE.MeshBasicMaterial({ map: back_texture(), side: THREE.FrontSide }));
+    const top = new THREE.Mesh(FACE_GEO, BACK_MAT);
     top.rotation.x = -Math.PI / 2;
     top.position.y = DEPTH / 2 + 0.008;
     top.renderOrder = 105;
@@ -798,10 +836,35 @@ export class World3D {
   }
 
   _hands() {
-    this.fans = [null, new THREE.Group(), new THREE.Group(), new THREE.Group()];
-    for (let i = 1; i <= 3; i++) this.scene.add(this.fans[i]);
+    this.seat_pads = [null, ...Array.from({ length: 5 }, (_, idx) => {
+      const p = idx + 1;
+      const pad = new THREE.Group();
+      const shadow = new THREE.Mesh(PAD_SHADOW_GEO, PAD_SHADOW_MAT);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = -PAD_THICKNESS * 0.34;
+      shadow.renderOrder = 60;
+      const base = new THREE.Mesh(PAD_BASE_GEO, PAD_BASE_MAT);
+      base.renderOrder = 62;
+      const rimMat = new THREE.MeshStandardMaterial({
+        color: SEAT_HEX[p] || 0x38bdf8,
+        emissive: SEAT_HEX[p] || 0x38bdf8,
+        emissiveIntensity: 0.28,
+        roughness: 0.35,
+        metalness: 0.2,
+      });
+      const rim = new THREE.Mesh(PAD_RIM_GEO, rimMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = PAD_THICKNESS * 0.42;
+      rim.renderOrder = 64;
+      pad.add(shadow, base, rim);
+      pad.userData = { rimMat, baseColor: SEAT_HEX[p] || 0x38bdf8, turn: false, elim: false, partner: false };
+      this.scene.add(pad);
+      return pad;
+    })];
+    this.fans = [null, ...Array.from({ length: 5 }, () => new THREE.Group())];
+    for (let i = 1; i <= 5; i++) this.scene.add(this.fans[i]);
     this.hand = new THREE.Group();
-    this.hand.position.set(0, 2.14, 6.26);
+    this.hand.position.set(0, 2.52, 6.95);
     this.hand.rotation.set(-0.36, 0, 0);
     this.scene.add(this.hand);
     this.raycaster = new THREE.Raycaster();
@@ -813,25 +876,16 @@ export class World3D {
     const g = new THREE.Group();
     const core = new THREE.Mesh(CORE_GEO, CORE_MAT);
     g.add(core);
-    const front = new THREE.Mesh(FACE_GEO, new THREE.MeshBasicMaterial({ map: front_texture(card), side: THREE.FrontSide }));
+    const front = new THREE.Mesh(FACE_GEO, get_front_mat(card));
     front.position.z = FACE_Z;
     g.add(front);
-    const back = new THREE.Mesh(FACE_GEO, new THREE.MeshBasicMaterial({ map: back_texture(), side: THREE.FrontSide }));
+    const back = new THREE.Mesh(FACE_GEO, BACK_MAT);
     back.position.z = -FACE_Z;
     back.rotation.set(0, Math.PI, 0);
     g.add(back);
     let hl = null;
     if (with_highlight) {
-      hl = new THREE.Mesh(
-        HL_GEO,
-        new THREE.MeshBasicMaterial({
-          map: highlight_texture(),
-          transparent: true,
-          opacity: 0.9,
-          depthWrite: false,
-          side: THREE.FrontSide,
-        }),
-      );
+      hl = new THREE.Mesh(HL_GEO, HL_PULSE_MAT);
       hl.position.z = FACE_Z + 0.0018;
       hl.visible = false;
       g.add(hl);
@@ -911,46 +965,29 @@ export class World3D {
     this.card_style = style.id;
     this.highlight_cfg = active_highlight();
 
-    if (this.deck_top?.material) {
-      this.deck_top.material.map = back_texture();
-      this.deck_top.material.needsUpdate = true;
+    const bt = back_texture();
+    if (BACK_MAT.map !== bt) { BACK_MAT.map = bt; BACK_MAT.needsUpdate = true; }
+    const ht = highlight_texture();
+    if (HL_PULSE_MAT.map !== ht) { HL_PULSE_MAT.map = ht; HL_PULSE_MAT.needsUpdate = true; }
+    if (HL_HOVER_MAT.map !== ht) { HL_HOVER_MAT.map = ht; HL_HOVER_MAT.needsUpdate = true; }
+    for (const mat of FRONT_MATS.values()) {
+      const cardRef = mat.userData.cardRef;
+      if (cardRef) {
+        const ft = front_texture(cardRef);
+        if (mat.map !== ft) { mat.map = ft; mat.needsUpdate = true; }
+      }
     }
 
-    const refrescar = (g) => {
-      const d = g?.userData;
-      if (!d || !d.card) return;
-      if (d.front?.material) {
-        d.front.material.map = front_texture(d.card);
-        d.front.material.needsUpdate = true;
-      }
-      if (d.back?.material) {
-        d.back.material.map = back_texture();
-        d.back.material.needsUpdate = true;
-      }
-      if (d.hl?.material) {
-        d.hl.material.map = highlight_texture();
-        d.hl.material.needsUpdate = true;
-      }
-    };
-
-    for (const c of this.discard.children) refrescar(c);
     const nHand = this.hand_meshes.length;
     for (let i = 0; i < nHand; i++) {
       const m = this.hand_meshes[i];
-      refrescar(m);
       const slot = hand_card_slot(i, nHand);
       const showHl = !!(this.my_turn && m.userData.playable);
       const restY = slot.y + (showHl ? this.highlight_cfg.lift : 0);
-      m.userData.base = new THREE.Vector3(slot.x, restY, slot.z);
+      m.userData.base.set(slot.x, restY, slot.z);
       if (this.hovered !== m && (!this.dragging || this.dragging.mesh !== m)) {
         m.position.y = restY;
       }
-    }
-    for (let i = 1; i <= 3; i++) {
-      for (const c of this.fans[i].children) refrescar(c);
-    }
-    for (const o of this.scene.children) {
-      if (o.userData?.card) refrescar(o);
     }
 
     this.set_ring(this.active_color ?? CardColor.RED, this.direction);
@@ -962,13 +999,13 @@ export class World3D {
 
   /** Pone un objeto sobre la superficie del planeta, de pie en su normal. */
   place_on_planet(obj, theta, phi, hOff) {
-    const dir = new THREE.Vector3(
+    _v3.set(
       Math.sin(phi) * Math.cos(theta),
       Math.cos(phi),
       Math.sin(phi) * Math.sin(theta),
     ).normalize();
-    obj.position.copy(this.planet_center).addScaledVector(dir, PLANET_R + (hOff || 0));
-    obj.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    obj.position.copy(this.planet_center).addScaledVector(_v3, PLANET_R + (hOff || 0));
+    obj.quaternion.setFromUnitVectors(_upY, _v3);
   }
 
   _cloud(x, y, z, s, color) {
@@ -1003,35 +1040,130 @@ export class World3D {
 
   // ------------------------------------------------------------------ asientos
   set_seats(player_count, me = 0) {
-    this.seats = SEAT_LAYOUTS[player_count] || SEAT_LAYOUTS[4];
+    this.seats = SEAT_LAYOUTS[player_count] || SEAT_LAYOUTS[6];
     this.me = me;
+    const slotRel = new Map();
+    for (let rel = 1; rel < this.seats.length; rel++) {
+      slotRel.set(SLOT[this.seats[rel]], rel);
+    }
+    for (let p = 1; p <= 5; p++) {
+      const used = slotRel.has(p);
+      const g = this.fans[p];
+      if (g) {
+        g.visible = used;
+        if (!used) {
+          while (g.children.length) { const c = g.children[0]; dispose_deep(c); g.remove(c); }
+        }
+      }
+      const pad = this.seat_pads && this.seat_pads[p];
+      if (pad) {
+        pad.visible = used;
+        if (used) {
+          const hex = SEAT_HEX[slotRel.get(p)] || 0x38bdf8;
+          const ud = pad.userData;
+          ud.baseColor = hex;
+          ud.turn = false;
+          ud.elim = false;
+          ud.partner = false;
+          pad.scale.setScalar(1);
+          ud.rimMat.color.setHex(hex);
+          ud.rimMat.emissive.setHex(hex);
+          ud.rimMat.emissiveIntensity = 0.28;
+        }
+      }
+    }
     this._layout_fans();
   }
 
-  /** Qué ranura visual (arriba, izquierda, derecha) ocupa un jugador. */
+  /** Actualiza el estado visual del lugar en la mesa/planeta (turno, companero, eliminado). */
+  set_seat_state(index, { turn = false, elim = false, partner = false } = {}) {
+    const slot = this.slot_of(index);
+    if (slot === 0 || !this.seat_pads) return;
+    const pad = this.seat_pads[slot];
+    if (!pad) return;
+    const ud = pad.userData;
+    const tVal = !!turn;
+    const eVal = !!elim;
+    const pVal = !!partner;
+    if (tVal === ud.turn && eVal === ud.elim && pVal === ud.partner) return;
+    ud.turn = tVal;
+    ud.elim = eVal;
+    ud.partner = pVal;
+    if (eVal) {
+      pad.scale.setScalar(0.88);
+      ud.rimMat.color.setHex(0x475569);
+      ud.rimMat.emissive.setHex(0x1e293b);
+      ud.rimMat.emissiveIntensity = 0.08;
+    } else if (tVal) {
+      pad.scale.setScalar(1.1);
+      ud.rimMat.color.setHex(0xfde047);
+      ud.rimMat.emissive.setHex(0xf59e0b);
+      ud.rimMat.emissiveIntensity = 0.85;
+    } else if (pVal) {
+      pad.scale.setScalar(1.03);
+      ud.rimMat.color.setHex(0x38bdf8);
+      ud.rimMat.emissive.setHex(0x0284c7);
+      ud.rimMat.emissiveIntensity = 0.55;
+    } else {
+      pad.scale.setScalar(1);
+      ud.rimMat.color.setHex(ud.baseColor);
+      ud.rimMat.emissive.setHex(ud.baseColor);
+      ud.rimMat.emissiveIntensity = 0.28;
+    }
+  }
+
+  /** Qué ranura visual (arriba, izquierda, derecha, diagonales) ocupa un jugador. */
   slot_of(index) {
     const n = this.seats.length;
     const rel = ((index - this.me) % n + n) % n;
     return SLOT[this.seats[rel]];
   }
 
-  /** Coloca los abanicos a la altura que toca: sobre la mesa o en la ladera. */
-  _layout_fans() {
+  /** Coloca una ranura (posavasos y abanico) apoyada sobre la mesa o el planeta. */
+  _place_slot(p) {
+    const g = this.fans[p];
+    const pad = this.seat_pads && this.seat_pads[p];
+    if (!g && !pad) return;
     const table = !get_scenario(this.scenario).cat.startsWith('planet');
-    const k = this.spread === undefined ? 1 : this.spread;
-    for (let p = 1; p <= 3; p++) {
-      const g = this.fans[p];
-      if (table) {
-        // Sobre una mesa el borde de abajo tiene que quedar por encima del tablero.
-        if (p === 1) { g.position.set(1.7, 1.42, -5.25); g.rotation.set(-0.18, -0.08, 0); }
-        if (p === 2) { g.position.set(-5.5 * k, 1.36, 0.3); g.rotation.set(-0.16, 0.92, 0.08); }
-        if (p === 3) { g.position.set(5.5 * k, 1.36, 0.3); g.rotation.set(-0.16, -0.92, -0.08); }
-      } else {
-        // En un planeta siguen la curva del suelo de forma simetrica.
-        if (p === 1) { g.position.set(1.35, 1.05, -5.5); g.rotation.set(-0.22, -0.08, 0); }
-        if (p === 2) { g.position.set(-5.85 * k, 0.25, 0.35); g.rotation.set(-0.26, 0.9, 0.32); }
-        if (p === 3) { g.position.set(5.85 * k, 0.25, 0.35); g.rotation.set(-0.26, -0.9, -0.32); }
-      }
+    const spread = this.spread === undefined ? 1 : this.spread;
+    const playerCount = this.seats.length;
+    const narrow = this.camera.aspect < 0.9;
+    const faceUp = !!(g && g.userData.faceUp);
+    const cardScale = (g && g.userData.cardScale) || default_opp_scale(playerCount, narrow, faceUp);
+    const opts = {
+      playerCount,
+      table,
+      narrow,
+      spread,
+      tableTopY: TABLE_TOP_Y,
+      planetR: PLANET_R,
+      cardScale,
+      cardH: CARD_H,
+      faceUp,
+    };
+
+    if (pad) {
+      const pp = seat_pad_pose(p, opts);
+      pad.position.set(pp.x, pp.y, pp.z);
+      _v3.set(pp.nx, pp.ny, pp.nz);
+      pad.quaternion.setFromUnitVectors(_upY, _v3);
+    }
+    if (g) {
+      const fp = seat_fan_pose(p, opts);
+      g.position.set(fp.x, fp.y, fp.z);
+      _v3.set(fp.nx, fp.ny, fp.nz);
+      _qSurf.setFromUnitVectors(_upY, _v3);
+      _qYaw.setFromAxisAngle(_upY, fp.yaw);
+      _qTilt.setFromAxisAngle(_rightX, -fp.tiltX);
+      g.quaternion.copy(_qSurf).multiply(_qYaw).multiply(_qTilt);
+      g.userData.surfScale = cardScale;
+    }
+  }
+
+  /** Coloca todos los abanicos y posavasos a la altura que toca: sobre la mesa o el planeta. */
+  _layout_fans() {
+    for (let p = 1; p <= 5; p++) {
+      this._place_slot(p);
     }
   }
 
@@ -1044,19 +1176,34 @@ export class World3D {
   /** El pin del avatar, alineado con el abanico de cada jugador y la pantalla. */
   seat_screen_position(index) {
     const slot = this.slot_of(index);
+    const n = this.seats.length;
+    const many = n >= 5;
     const r = this.rect || this.canvas.getBoundingClientRect();
     const w = Math.max(1, r.width);
     const h = Math.max(1, r.height);
     const portrait = w < h;
     const low = h < 470;
-    const pin = Math.min(74, Math.max(50, w * 0.06));
+    const pin = many ? Math.min(58, Math.max(40, w * 0.048)) : Math.min(74, Math.max(50, w * 0.06));
     const half_pin = pin * 0.5;
-    const pad_x = Math.max(52, half_pin + 14);
-    const min_y = low ? 116 : (portrait ? 120 : 108);
+    const pad_x = Math.max(many ? 42 : 52, half_pin + 12);
+    const min_y = low ? 92 : (portrait ? 120 : (many ? 132 : 108));
     const max_y = h - (half_pin + 36);
+    const projX = (x, y, z) => {
+      _v3.set(x, y, z).project(this.camera);
+      return (_v3.x * 0.5 + 0.5) * w;
+    };
+    const projY = (x, y, z) => {
+      _v3.set(x, y, z).project(this.camera);
+      return (-_v3.y * 0.5 + 0.5) * h;
+    };
     const proj = (x, y, z) => {
-      const v = new THREE.Vector3(x, y, z).project(this.camera);
-      return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h };
+      _v3.set(x, y, z).project(this.camera);
+      return { x: (_v3.x * 0.5 + 0.5) * w, y: (-_v3.y * 0.5 + 0.5) * h };
+    };
+    const fanHalfH = (s) => {
+      const f = this.fans[s];
+      const sc = (f && (f.userData.cardScale || f.userData.surfScale)) || default_opp_scale(n, w < h, !!(f && f.userData.faceUp));
+      return CARD_H * sc * 0.54;
     };
 
     if (slot === 0) {
@@ -1067,26 +1214,85 @@ export class World3D {
       return { x, y };
     }
 
-    if (slot === 1) {
-      const f = this.fans[1].position;
-      const fc = proj(f.x, f.y, f.z);
-      const fan_edge = proj(f.x - 1.15, f.y, f.z);
-      const gap = Math.max(18, pin * 0.3);
-      const x = Math.max(pad_x, Math.min(w - pad_x, fan_edge.x - half_pin - gap));
-      return { x, y: Math.max(min_y, Math.min(max_y, fc.y)) };
+    if (!many) {
+      if (slot === 1) {
+        const f = this.fans[1].position;
+        const fc = proj(f.x, f.y, f.z);
+        const top_y = projY(f.x, f.y + fanHalfH(1), f.z);
+        const above_y = top_y - half_pin - (portrait ? 20 : 24);
+        // En pantallas muy bajas ponemos el pin a un lado para no chocar con el aviso superior.
+        if (low || above_y < min_y) {
+          const edgeOff = this.fans[1].userData.faceUp ? 2.35 : 1.15;
+          const edgeX = projX(f.x - edgeOff, f.y, f.z);
+          const gap = Math.max(16, pin * 0.28);
+          return {
+            x: Math.max(pad_x, Math.min(w - pad_x, edgeX - half_pin - gap)),
+            y: Math.max(min_y, Math.min(max_y, fc.y)),
+          };
+        }
+        return {
+          x: Math.max(pad_x, Math.min(w - pad_x, fc.x)),
+          y: Math.max(min_y, Math.min(max_y, above_y)),
+        };
+      }
+
+      // Izquierda (2) y derecha (3): centrados sobre su abanico y ambos a la misma
+      // altura, dejando aire entre la etiqueta de nombre y las cartas.
+      const f = this.fans[slot].position;
+      const f2 = this.fans[2].position;
+      const f3 = this.fans[3].position;
+      const fcX = projX(f.x, f.y, f.z);
+      const top_y = Math.min(
+        projY(f2.x, f2.y + fanHalfH(2), f2.z),
+        projY(f3.x, f3.y + fanHalfH(3), f3.z),
+      );
+      const side_clearance = half_pin + (portrait ? 24 : 26);
+      return {
+        x: Math.max(pad_x, Math.min(w - pad_x, fcX)),
+        y: Math.max(min_y, Math.min(max_y, top_y - side_clearance)),
+      };
     }
 
-    // Izquierda (2) y derecha (3): centrados sobre su abanico y ambos a la misma
-    // altura, dejando aire entre la etiqueta de nombre y las cartas.
+    // 5 o 6 jugadores: cada pin se situa junto a su abanico con holgura para
+    // evitar colisiones entre si, con las cartas y con el aviso de turno superior.
     const f = this.fans[slot].position;
+    const fc = proj(f.x, f.y, f.z);
+    if (slot === 1) {
+      const top_edge_y = projY(f.x, f.y + fanHalfH(1), f.z);
+      const above_y = top_edge_y - half_pin - (portrait ? 18 : 22);
+      if (low || above_y < min_y) {
+        const edge_x = projX(f.x + (this.fans[1].userData.faceUp ? 1.65 : 1.0), f.y, f.z);
+        return {
+          x: Math.max(pad_x, Math.min(w - pad_x, edge_x + half_pin + 10)),
+          y: Math.max(min_y, Math.min(max_y, fc.y)),
+        };
+      }
+      return {
+        x: Math.max(pad_x, Math.min(w - pad_x, fc.x)),
+        y: Math.max(min_y, Math.min(max_y, above_y)),
+      };
+    }
+    if (slot === 4 || slot === 5) {
+      const f4 = this.fans[4].position;
+      const f5 = this.fans[5].position;
+      const top_y = Math.min(
+        projY(f4.x, f4.y + fanHalfH(4), f4.z),
+        projY(f5.x, f5.y + fanHalfH(5), f5.z),
+      );
+      const clearance = half_pin + (portrait ? 22 : 24);
+      return {
+        x: Math.max(pad_x, Math.min(w - pad_x, fc.x)),
+        y: Math.max(min_y, Math.min(max_y, top_y - clearance)),
+      };
+    }
+    // Izquierda (2) y derecha (3): centrados sobre su abanico y simetricos.
     const f2 = this.fans[2].position;
     const f3 = this.fans[3].position;
-    const fc = proj(f.x, f.y, f.z);
     const top_y = Math.min(
-      proj(f2.x, f2.y + CARD_H * 0.36, f2.z).y,
-      proj(f3.x, f3.y + CARD_H * 0.36, f3.z).y,
+      projY(f2.x, f2.y + fanHalfH(2), f2.z),
+      projY(f3.x, f3.y + fanHalfH(3), f3.z),
     );
-    const side_clearance = half_pin + 34 + (portrait ? 6 : 0);
+    const side_clearance = half_pin + (portrait ? 14 : 24);
     return {
       x: Math.max(pad_x, Math.min(w - pad_x, fc.x)),
       y: Math.max(min_y, Math.min(max_y, top_y - side_clearance)),
@@ -1096,8 +1302,9 @@ export class World3D {
   /** El mazo, ya en pixeles: el aviso de «toca el mazo» cuelga de ahi. */
   deck_screen_position() {
     const r = this.rect || this.canvas.getBoundingClientRect();
-    const v = this.deck_top_position().project(this.camera);
-    return { x: (v.x * 0.5 + 0.5) * r.width, y: (-v.y * 0.5 + 0.5) * r.height };
+    const y = this.deck_top ? this.deck_top.position.y : 0.33;
+    _v3.set(this.deck_group.position.x, this.deck_group.position.y + y, this.deck_group.position.z).project(this.camera);
+    return { x: (_v3.x * 0.5 + 0.5) * r.width, y: (-_v3.y * 0.5 + 0.5) * r.height };
   }
 
   // ------------------------------------------------------------------ estado
@@ -1114,11 +1321,17 @@ export class World3D {
   }
 
   sync_discard(cards) {
+    const shown = cards.slice(-MAX_DISCARD_SHOWN);
+    const sig = shown.map((d) => `${d.color}:${d.type}:${d.value}:${d.id}`).join('|');
+    if (this.discard.userData.sig === sig) {
+      if (this.skip.visible) this.skip.position.y = this.discard_top_y() + 0.08 + SKIP_HEIGHT / 2;
+      return;
+    }
+    this.discard.userData.sig = sig;
     while (this.discard.children.length) {
       const c = this.discard.children[0];
       dispose_deep(c); this.discard.remove(c);
     }
-    const shown = cards.slice(-MAX_DISCARD_SHOWN);
     shown.forEach((d, i) => {
       const c = this._card(CardData.from_dict(d));
       c.rotation.set(-Math.PI / 2, 0, ((i * 2654435761) % 1000 / 1000 - 0.5) * 0.5);
@@ -1137,22 +1350,63 @@ export class World3D {
     return DISCARD_BASE_Y + Math.min(MAX_DISCARD_SHOWN - 1, this.discard.children.length) * DISCARD_STEP_Y;
   }
 
-  sync_opponent(index, count) {
+  sync_opponent(index, arg) {
     const slot = this.slot_of(index);
     if (slot === 0) return;
     const g = this.fans[slot];
-    while (g.children.length) { const c = g.children[0]; dispose_deep(c); g.remove(c); }
+    if (!g) return;
+    const n = this.seats.length;
+    const narrow = this.camera.aspect < 0.9;
+    const faceUp = Array.isArray(arg);
+    if (faceUp) {
+      const sorted = ordenar_mano(arg).slice(0, 12);
+      const sig = `U:${sorted.map((c) => `${c.id}:${c.color}:${c.type}:${c.value}`).join('|')}:${n}:${narrow}`;
+      if (g.userData.sig === sig) return;
+      const prevScale = g.userData.cardScale;
+      const prevFace = g.userData.faceUp;
+      const cardScale = default_opp_scale(n, narrow, true);
+      g.userData.sig = sig;
+      g.userData.faceUp = true;
+      g.userData.cardScale = cardScale;
+      while (g.children.length) { const c = g.children[0]; dispose_deep(c); g.remove(c); }
+      const vis = sorted.length;
+      const fanSpread = opp_fan_spread(n, narrow, vis, true);
+      for (let i = 0; i < vis; i++) {
+        const c = this._card(sorted[i]);
+        const t = vis === 1 ? 0 : (i / (vis - 1)) * 2 - 1;
+        c.position.set(t * fanSpread, -Math.pow(t, 2) * 0.12, i * 0.03);
+        c.rotation.set(0, 0, -t * 0.16);
+        c.scale.setScalar(cardScale);
+        this._order(c, 80 + slot * 18 + i * 2);
+        g.add(c);
+      }
+      if (!prevFace || prevScale !== cardScale) this._place_slot(slot);
+      return;
+    }
+
+    const count = Number(arg) || 0;
     const vis = Math.min(count, MAX_OPP_CARDS);
+    const sig = `D:${vis}:${n}:${narrow}`;
+    if (g.userData.sig === sig) return;
+    const prevScale = g.userData.cardScale;
+    const prevFace = g.userData.faceUp;
+    const cardScale = default_opp_scale(n, narrow, false);
+    g.userData.sig = sig;
+    g.userData.faceUp = false;
+    g.userData.cardScale = cardScale;
+    while (g.children.length) { const c = g.children[0]; dispose_deep(c); g.remove(c); }
     const wild = new CardData(CardColor.WILD, 6, -1, 'x');
+    const fanSpread = opp_fan_spread(n, narrow, vis, false);
     for (let i = 0; i < vis; i++) {
       const c = this._card(wild);
       const t = vis === 1 ? 0 : (i / (vis - 1)) * 2 - 1;
-      c.position.set(t * 0.72, -Math.pow(t, 2) * 0.18, i * 0.028);
-      c.rotation.set(0, 0, -t * 0.22);
-      c.scale.setScalar(0.68);
-      this._order(c, 80 + slot * 30 + i * 3);
+      c.position.set(t * fanSpread, -Math.pow(t, 2) * 0.16, i * 0.028);
+      c.rotation.set(0, Math.PI, t * 0.22);
+      c.scale.setScalar(cardScale);
+      this._order(c, 80 + slot * 18 + i * 2);
       g.add(c);
     }
+    if (prevFace || prevScale !== cardScale) this._place_slot(slot);
   }
 
   /** La mano propia, en 3D. Todas conservan su brillo y las jugables resaltan con el estilo activo. */
@@ -1197,8 +1451,10 @@ export class World3D {
       const showHl = !!(this.my_turn && isPlayable);
       const restY = by + (showHl ? hlCfg.lift : 0);
       m.userData.playable = isPlayable;
-      m.userData.front.material.color.setHex(0xffffff);
-      if (m.userData.hl) m.userData.hl.visible = showHl;
+      if (m.userData.hl) {
+        m.userData.hl.visible = showHl;
+        m.userData.hl.material = HL_PULSE_MAT;
+      }
       m.userData.hand_idx = i;
       m.userData.base = new THREE.Vector3(bx, restY, bz);
       m.userData.base_rz = brz;
@@ -1265,10 +1521,10 @@ export class World3D {
       for (const dx of [-CARD_W / 2, CARD_W / 2]) {
         for (const dy of [-CARD_H / 2, CARD_H / 2]) {
           for (const dz of [-CORE_DEPTH / 2, CORE_DEPTH / 2]) {
-            const v = new THREE.Vector3(b.x + dx * cos - dy * sin, b.y + dx * sin + dy * cos, b.z + dz);
-            this.hand.localToWorld(v).project(this.camera);
-            const x = (v.x * 0.5 + 0.5) * r.width;
-            const y = (-v.y * 0.5 + 0.5) * r.height;
+            _v3.set(b.x + dx * cos - dy * sin, b.y + dx * sin + dy * cos, b.z + dz);
+            this.hand.localToWorld(_v3).project(this.camera);
+            const x = (_v3.x * 0.5 + 0.5) * r.width;
+            const y = (-_v3.y * 0.5 + 0.5) * r.height;
             iz = Math.min(iz, x); de = Math.max(de, x);
             ar = Math.min(ar, y); ab = Math.max(ab, y);
           }
@@ -1382,7 +1638,8 @@ export class World3D {
 
   /** El descarte, ya en pixeles: lo usa el aviso de donde soltar. */
   discard_screen_position() {
-    return this._screen_of(new THREE.Vector3(DISCARD_X, this.discard_land_y() + 0.6, 0));
+    _v3.set(DISCARD_X, this.discard_land_y() + 0.6, 0);
+    return this._screen_of(_v3);
   }
 
   discard_position() {
@@ -1533,6 +1790,7 @@ export class World3D {
     if (this.hovered) {
       const h = this.hovered;
       this.hovered = null;
+      if (h.userData.hl) h.userData.hl.material = HL_PULSE_MAT;
       if (h !== m) {
         this._kill(h);
         this._order(h, h.userData.base_order);
@@ -1544,7 +1802,7 @@ export class World3D {
     }
     this._kill(m);
     if (m.userData.hl) m.userData.hl.visible = false;
-    const desde = m.getWorldPosition(new THREE.Vector3());
+    const desde = m.getWorldPosition(_v3).clone();
     const hand_s = this.hand.scale.x || 1;
     this.scene.attach(m);
     this._order(m, 900);
@@ -1560,14 +1818,13 @@ export class World3D {
     const d = this.dragging;
     if (!d) return false;
     this.raycaster.setFromCamera(this.ndc, this.camera);
-    const p = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(DRAG_PLANE, p)) return d.soltable;
-    d.mesh.position.copy(p);
+    if (!this.raycaster.ray.intersectPlane(DRAG_PLANE, _v3)) return d.soltable;
+    d.mesh.position.copy(_v3);
     d.mesh.rotation.set(-0.95, 0, 0);
     // Se suelta cuando la carta ha subido lo bastante hacia el tablero. Es un
     // gesto, no una diana: en una pantalla de movil apuntar al descarte con el
     // pulgar seria pedir demasiado.
-    const sube = d.y0 - this._screen_of(p).y;
+    const sube = d.y0 - this._screen_of(_v3).y;
     const antes = d.soltable;
     d.soltable = sube > (this.rect ? this.rect.height : 720) * 0.12;
     if (d.soltable !== antes) {
@@ -1596,7 +1853,10 @@ export class World3D {
     if (!b) return;
     this._kill(mesh);
     this.hand.attach(mesh);
-    if (mesh.userData.hl) mesh.userData.hl.visible = !!(this.my_turn && mesh.userData.playable);
+    if (mesh.userData.hl) {
+      mesh.userData.hl.visible = !!(this.my_turn && mesh.userData.playable);
+      mesh.userData.hl.material = HL_PULSE_MAT;
+    }
     this._order(mesh, mesh.userData.base_order);
     if (inmediato) {
       mesh.position.set(b.x, b.y, b.z);
@@ -1616,6 +1876,7 @@ export class World3D {
     if (!this.hover_enabled && this.hovered) {
       const h = this.hovered;
       this.hovered = null;
+      if (h.userData.hl) h.userData.hl.material = HL_PULSE_MAT;
       this._kill(h);
       this._order(h, h.userData.base_order);
       const b = h.userData.base;
@@ -1630,8 +1891,8 @@ export class World3D {
   /** De un punto del mundo a pixeles de pantalla. */
   _screen_of(v) {
     const r = this.rect || this.canvas.getBoundingClientRect();
-    const p = v.clone().project(this.camera);
-    return { x: (p.x * 0.5 + 0.5) * r.width, y: (-p.y * 0.5 + 0.5) * r.height };
+    _v3b.copy(v).project(this.camera);
+    return { x: (_v3b.x * 0.5 + 0.5) * r.width, y: (-_v3b.y * 0.5 + 0.5) * r.height };
   }
 
   /** Levanta la carta señalada y devuelve la anterior a su sitio. */
@@ -1647,6 +1908,7 @@ export class World3D {
     if (hit === this.hovered) return false;
     if (this.hovered) {
       const h = this.hovered;
+      if (h.userData.hl) h.userData.hl.material = HL_PULSE_MAT;
       this._kill(h);
       this._order(h, h.userData.base_order);
       const b = h.userData.base;
@@ -1656,6 +1918,7 @@ export class World3D {
     }
     this.hovered = hit;
     if (hit) {
+      if (hit.userData.hl) hit.userData.hl.material = HL_HOVER_MAT;
       this._kill(hit);
       const b = hit.userData.base;
       const pose = hand_hover_pose(b, this.hand_meshes.length);
@@ -1689,10 +1952,9 @@ export class World3D {
   card_screen(card_id) {
     const m = this.hand_meshes.find((x) => x.userData.card.id === card_id);
     const r = this.rect || this.canvas.getBoundingClientRect();
-    const p = new THREE.Vector3();
-    (m || this.hand).getWorldPosition(p);
-    p.project(this.camera);
-    return { x: (p.x * 0.5 + 0.5) * r.width, y: (-p.y * 0.5 + 0.5) * r.height };
+    (m || this.hand).getWorldPosition(_v3);
+    _v3.project(this.camera);
+    return { x: (_v3.x * 0.5 + 0.5) * r.width, y: (-_v3.y * 0.5 + 0.5) * r.height };
   }
 
   // ------------------------------------------------------------------ tweens
@@ -1744,10 +2006,36 @@ export class World3D {
     // estrecha llega al tope), se les acerca al centro lo justo para que no se
     // salgan. En apaisado sale 1 y se quedan donde se pusieron.
     const antes = this.spread;
+    const prevNarrow = this._last_narrow;
+    const narrow = this.camera.aspect < 0.9;
+    this._last_narrow = narrow;
     this.spread = Math.min(1, (BASE_DIST * mul * media * 0.9) / ANCHO_UTIL);
-    if (antes === undefined || Math.abs(antes - this.spread) > 0.001) this._layout_fans();
+    if (antes === undefined || Math.abs(antes - this.spread) > 0.001 || prevNarrow !== narrow) this._layout_fans();
+    if (prevNarrow !== undefined && prevNarrow !== narrow && this.seats.length >= 2) {
+      for (let p = 1; p <= 5; p++) {
+        const g = this.fans[p];
+        if (!g) continue;
+        const vis = g.children.length;
+        const faceUp = !!g.userData.faceUp;
+        const cardScale = default_opp_scale(this.seats.length, narrow, faceUp);
+        g.userData.cardScale = cardScale;
+        const fanSpread = opp_fan_spread(this.seats.length, narrow, vis, faceUp);
+        for (let i = 0; i < vis; i++) {
+          const c = g.children[i];
+          const t = vis === 1 ? 0 : (i / (vis - 1)) * 2 - 1;
+          c.position.x = t * fanSpread;
+          c.scale.setScalar(cardScale);
+        }
+        this._place_slot(p);
+      }
+    }
     this.base_pos.set(0, CAM_Y * mul, CAM_Z * mul);
-    this.hand.position.set(0, 2.08 * mul, 5.72 * mul);
+    if (this.cam_pos.distanceTo(this.base_pos) > 2.5) {
+      this.cam_pos.copy(this.base_pos);
+      this.camera.position.copy(this.cam_pos);
+      this.camera.lookAt(this.cam_look);
+    }
+    this.hand.position.set(0, 2.52 * mul, 6.95 * mul);
     this.fit_hand();
   }
 
@@ -1756,24 +2044,21 @@ export class World3D {
     this._tick_tweens(dt);
     this._tick_bursts(dt);
 
-    if (this.dome) this.dome.rotation.y += dt * 0.035;
-    if (this.halo) this.halo.rotation.y += dt * 0.018;
+    if (this.dome && this.dome.visible) this.dome.rotation.y += dt * 0.035;
+    if (this.halo && this.halo.visible) this.halo.rotation.y += dt * 0.018;
 
-    this.beams.rotation.z += dt * 0.04;
+    if (this.beams.visible) this.beams.rotation.z += dt * 0.04;
     this.arrow_ring.rotation.y -= dt * 0.85 * this.direction;
-    this.diamond.rotation.y += dt * 1.9;
-    const top_y = this.deck_top ? this.deck_top.position.y : 0.33;
-    this.diamond.position.y = top_y + 0.85 + Math.sin(now * 0.004) * 0.14;
-    this.tri.position.y = 0.65 + Math.sin(now * 0.005) * 0.1;
+    if (this.deck_group.visible) {
+      this.diamond.rotation.y += dt * 1.9;
+      const top_y = this.deck_top ? this.deck_top.position.y : 0.33;
+      this.diamond.position.y = top_y + 0.85 + Math.sin(now * 0.004) * 0.14;
+    }
+    this.tri.position.y = 0.22 + Math.sin(now * 0.005) * 0.06;
 
     if (this.my_turn && this.hand_meshes.length) {
       const speed = (this.highlight_cfg && this.highlight_cfg.pulseSpeed) || 4.0;
-      const pulse = 0.85 + 0.15 * (0.5 + 0.5 * Math.sin(now * 0.001 * speed));
-      for (let i = 0; i < this.hand_meshes.length; i++) {
-        const m = this.hand_meshes[i];
-        const hl = m.userData.hl;
-        if (hl && hl.visible) hl.material.opacity = this.hovered === m ? 1 : pulse;
-      }
+      HL_PULSE_MAT.opacity = 0.85 + 0.15 * (0.5 + 0.5 * Math.sin(now * 0.001 * speed));
     }
 
     if (this.skip.visible) {
@@ -1805,30 +2090,33 @@ export class World3D {
     }
 
     if (this.aurora.visible) {
-      this.aurora.children.forEach((m, i) => {
+      for (let i = 0; i < this.aurora.children.length; i++) {
+        const m = this.aurora.children[i];
         m.position.x = Math.sin(now * 0.0007 + i * 1.4) * 2.2;
         m.material.opacity = 0.18 + Math.sin(now * 0.0012 + i) * 0.08;
-      });
+      }
     }
     if (this.ring.visible) this.ring.rotation.z += dt * 0.06;
-    for (const o of this.animated) o.rotation.y += dt * 0.08;
+    for (let i = 0; i < this.animated.length; i++) this.animated[i].rotation.y += dt * 0.08;
 
-    if (this.particles && (now * 0.06 | 0) !== (this._last_p_tick || 0)) {
+    const pmode = this.particle_mode;
+    if (this.particles && (pmode === 'snow' || pmode === 'ember' || pmode === 'firefly' || pmode === 'dust')
+      && (now * 0.06 | 0) !== (this._last_p_tick || 0)) {
       this._last_p_tick = now * 0.06 | 0;
       const arr = this.particles.geometry.attributes.position.array;
       for (let i = 0; i < arr.length; i += 3) {
-        if (this.particle_mode === 'snow') {
+        if (pmode === 'snow') {
           arr[i + 1] -= dt * 1.6 * 2;
           arr[i] += Math.sin(now * 0.001 + i) * dt * 0.4 * 2;
           if (arr[i + 1] < -3) arr[i + 1] = 11;
-        } else if (this.particle_mode === 'ember') {
+        } else if (pmode === 'ember') {
           arr[i + 1] += dt * 1.9 * 2;
           arr[i] += Math.sin(now * 0.002 + i) * dt * 0.5 * 2;
           if (arr[i + 1] > 11) arr[i + 1] = -2;
-        } else if (this.particle_mode === 'firefly') {
+        } else if (pmode === 'firefly') {
           arr[i + 1] += Math.sin(now * 0.002 + i) * dt * 0.35 * 2;
           arr[i] += Math.cos(now * 0.0015 + i) * dt * 0.25 * 2;
-        } else if (this.particle_mode === 'dust') {
+        } else {
           arr[i] += dt * 0.9 * 2;
           if (arr[i] > 12) arr[i] = -12;
         }

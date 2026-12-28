@@ -2,7 +2,7 @@
 import { CardData, CardColor, CardType } from '../src/card_data.js';
 import { RuleSettings, DeckType, PRESET_CLASSIC, PRESET_NO_MERCY } from '../src/rule_settings.js';
 import { build_deck, deck_size } from '../src/deck_builder.js';
-import { GameState, Phase } from '../src/game_state.js';
+import { GameState, Phase, can_team_mode, team_of, partner_of } from '../src/game_state.js';
 import { RulesEngine } from '../src/rules_engine.js';
 import { BotAI } from '../src/bot_ai.js';
 import { Rng } from '../src/rng.js';
@@ -761,8 +761,8 @@ test('AFK bloquea acciones humanas mientras el bot controla el asiento y evita d
   eq(s.state.current, 1 - actor, 'el turno sigue siendo del otro jugador');
 });
 
-test('cartas numericas siempre pasan el turno en 2, 3 y 4 jugadores', () => {
-  for (const n of [2, 3, 4]) {
+test('cartas numericas siempre pasan el turno en 2 a 6 jugadores', () => {
+  for (const n of [2, 3, 4, 5, 6]) {
     const r = RuleSettings.classic();
     r.zero_rule = false;
     r.seven_rule = false;
@@ -782,6 +782,45 @@ test('cartas numericas siempre pasan el turno en 2, 3 y 4 jugadores', () => {
     const expectedNext = (first + 1) % n;
     eq(s.state.current, expectedNext, `con ${n} jugadores pasa al asiento ${expectedNext}`);
     eq(s.play_card(first, c2.id).length, 0, `no deja jugar doble en ${n} jugadores`);
+  }
+});
+
+test('regla del 0 rota las manos en los 6 jugadores sin perder cartas', () => {
+  const r = RuleSettings.no_mercy();
+  const s = new GameSession({
+    player_count: 6,
+    rules: r,
+    seed: 606,
+    bot_seats: Array.from({ length: 6 }, () => false),
+  });
+  s.start_round();
+  const actor = s.state.current;
+  const beforeCounts = s.state.hands.map((h) => h.length);
+  const totalBefore = beforeCounts.reduce((a, b) => a + b, 0);
+  const zero = new CardData(s.state.active_color, CardType.NUMBER, 0, 'z6_rot');
+  s.state.hands[actor].push(zero);
+  const ev = s.play_card(actor, zero.id);
+  ok(ev.some((e) => e.type === 'hands_rotated'), 'roto manos en 6 jugadores');
+  const totalAfter = s.state.hands.reduce((a, h) => a + h.length, 0);
+  eq(totalAfter, totalBefore, 'total de cartas tras jugar el 0 y rotar');
+});
+
+test('partida simulada de 6 jugadores en Clasico y No Mercy termina sin bloquearse', () => {
+  for (const preset of [RuleSettings.classic(), RuleSettings.no_mercy()]) {
+    const s = new GameSession({
+      player_count: 6,
+      rules: preset,
+      seed: 9006,
+      bot_seats: Array.from({ length: 6 }, () => true),
+    });
+    s.start_round();
+    let steps = 0;
+    while (steps < 4000 && s.state.phase !== Phase.ROUND_OVER && s.state.phase !== Phase.GAME_OVER) {
+      s.tick(0.5);
+      steps++;
+    }
+    ok(s.state.phase === Phase.ROUND_OVER || s.state.phase === Phase.GAME_OVER,
+      `la partida de 6 jugadores (${preset.preset_name}) no termino en ${steps} pasos`);
   }
 });
 
@@ -824,6 +863,71 @@ test('resume_human no hace nada si el asiento no es AFK y bot_seats siempre rech
   eq(s.play_card(1, c.id).length, 0, 'asiento bot no acepta play_card humano');
   eq(s.resume_human(1).length, 0, 'resume_human no toma un asiento bot permanente');
   ok(s.is_bot(1), 'el bot permanente sigue siendo bot');
+});
+
+test('parejas: mapeo frente a frente para 4 y 6 jugadores', () => {
+  ok(!can_team_mode(2) && !can_team_mode(3) && can_team_mode(4) && !can_team_mode(5) && can_team_mode(6));
+  eq(team_of(0, 4), 0); eq(team_of(2, 4), 0);
+  eq(team_of(1, 4), 1); eq(team_of(3, 4), 1);
+  eq(partner_of(0, 4), 2); eq(partner_of(2, 4), 0);
+  eq(partner_of(1, 4), 3); eq(partner_of(3, 4), 1);
+  eq(partner_of(0, 6), 3); eq(partner_of(1, 6), 4); eq(partner_of(2, 6), 5);
+});
+
+test('parejas: ganar una ronda da puntos a ambos compañeros y no cuenta cartas del compañero', () => {
+  const r = RuleSettings.classic(); r.win_points = 500;
+  const { st, eng } = setup(4, r, [
+    [N(R, 9)],
+    [N(B, 7)],
+    [N(G, 9), W(CardType.WILD)], // compañero del asiento 0 (asiento 2)
+    [N(Y, 3)],
+  ], N(R, 5));
+  st.teams = true;
+  const ev = eng._endRound(st, 0, []);
+  const over = ev.find((x) => x.type === 'round_over');
+  eq(over.points, 7 + 3, 'solo suma las cartas de los rivales (asientos 1 y 3)');
+  eq(over.winner_team, 0);
+  eq(st.scores[0], 10, 'anota para el asiento 0');
+  eq(st.scores[2], 10, 'anota igual para el compañero (asiento 2)');
+  eq(st.scores[1], 0);
+});
+
+test('parejas: eliminacion por piedad gana cuando solo queda un equipo vivo', () => {
+  const r = RuleSettings.no_mercy();
+  r.stacking_enabled = false;
+  r.mercy_enabled = true;
+  r.mercy_limit = 5;
+  const { st, eng } = setup(4, r, [
+    [T(R, CardType.DRAW_TWO), N(R, 8)],
+    [N(R, 1), N(B, 2), N(G, 3), N(Y, 4)],
+    [N(Y, 9)],
+    [N(G, 6)],
+  ], N(R, 5));
+  st.teams = true;
+  st.eliminated[3] = true;
+  st.hands[3] = [];
+  const ev = eng.play_card(st, 0, st.hands[0][0].id);
+  ok(st.eliminated[1], 'asiento 1 eliminado');
+  const over = ev.find((x) => x.type === 'round_over');
+  ok(over, 'termina la ronda al quedar un solo equipo vivo');
+  eq(team_of(over.winner, 4), 0, 'gana el equipo 0');
+});
+
+test('parejas: BotAI no intenta intercambiar mano con su compañero ni frena por compañero con pocas cartas', () => {
+  const r = RuleSettings.no_mercy();
+  const bot = new BotAI(new Rng(12));
+  const { st, eng } = setup(4, r, [
+    [N(R, 7), N(B, 4)],
+    [N(G, 1), N(G, 2), N(G, 3), N(G, 4)],
+    [N(Y, 5)], // compañero de 0 con 1 carta
+    [N(B, 8), N(B, 9)],
+  ], N(R, 5));
+  st.teams = true;
+  st.phase = Phase.CHOOSING_SWAP_TARGET;
+  st.resume = { player: 0, stage: 'swap' };
+  const target = bot.choose_swap_target(eng, st, 0);
+  ok(target !== 2, 'el bot no roba la mano de 1 carta de su propio compañero');
+  eq(target, 3, 'elige al rival con menos cartas (asiento 3)');
 });
 
 const stats = [];

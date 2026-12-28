@@ -8,7 +8,7 @@
 //
 // No importa nada del navegador: corre igual en Node.
 import { RulesEngine } from "./rules_engine.js";
-import { GameState, Phase } from "./game_state.js";
+import { GameState, Phase, can_team_mode, partner_of } from "./game_state.js";
 import { CardData, CardColor, CardType } from "./card_data.js";
 
 const DISCARD_SHOWN = 8;
@@ -22,6 +22,7 @@ export function public_state(session) {
   const st = session.state;
   return {
     phase: st.phase,
+    teams: !!st.teams,
     current: st.current,
     direction: st.direction,
     active_color: st.active_color,
@@ -119,6 +120,8 @@ export class MirrorSession {
     this.bots = [];
     this.afk = [];
     this.paused = false;
+    this.partner_seat = -1;
+    this._partner_synced = false;
   }
 
   is_bot(p) { return !!this.bots[p]; }
@@ -135,10 +138,20 @@ export class MirrorSession {
     this.state.hands[this.me] = list.map((d) => CardData.from_dict(d));
   }
 
+  set_partner_hand(seat, list) {
+    if (!Number.isInteger(seat) || seat < 0 || seat >= this.state.hands.length || !Array.isArray(list)) return;
+    this.partner_seat = seat;
+    this._partner_synced = true;
+    this.state.hands[seat] = list.map((d) => CardData.from_dict(d));
+  }
+
   apply_public(p) {
     if (!p || typeof p !== 'object') return;
     const st = this.state;
     const n = st.hands.length;
+    st.teams = !!p.teams;
+    this.partner_seat = st.teams && can_team_mode(n) ? partner_of(this.me, n) : -1;
+    if (!st.teams) this._partner_synced = false;
     if (typeof p.phase === 'string') st.phase = p.phase;
     if (Number.isInteger(p.current)) st.current = p.current;
     if (p.direction === 1 || p.direction === -1) st.direction = p.direction;
@@ -153,6 +166,7 @@ export class MirrorSession {
       for (let i = 0; i < n; i++) {
         if (i === this.me) continue;
         const want = Math.max(0, Number(p.counts[i]) || 0);
+        if (i === this.partner_seat && this._partner_synced && (want === st.hands[i].length || want > 0)) continue;
         st.hands[i] = Array.from({ length: want }, (_, k) => hidden_card(`${i}_${k}`));
       }
     }

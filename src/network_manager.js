@@ -14,7 +14,7 @@
 import { GameSession } from './game_session.js';
 import { RulesEngine } from './rules_engine.js';
 import { RuleSettings } from './rule_settings.js';
-import { GameState, Phase } from './game_state.js';
+import { GameState, Phase, can_team_mode, team_of, partner_of } from './game_state.js';
 import { CardData, CardColor, CardType } from './card_data.js';
 import { open_room, new_room_code, parse_room_code, invite_url } from './net_room.js';
 import { make_keys, seal, unseal, can_seal } from './secret_hand.js';
@@ -26,7 +26,7 @@ export { redact, restore, MirrorSession } from './public_view.js';
 
 export { new_room_code, parse_room_code, invite_url };
 
-export const MAX_SEATS = 4;
+export const MAX_SEATS = 6;
 const RECONNECT_MS = 60000;              // seccion 10.5
 const EMPTY_ROOM_MS = 60000;
 const LOBBY_WAIT_MS = 6000;
@@ -54,7 +54,12 @@ export class NetworkManager {
     this.started = false;
     this.rules = RuleSettings.classic();
     this.card_style = DEFAULT_CARD_STYLE;
-    this.seats = [];                     // anfitrion: [{id,name,bot,connected,left_at}]
+    this.teams = false;
+    this.pair_humans = true;
+    this.wins = new Map();               // key -> { key, label, wins }
+    this._wins_cache = [];
+    this._last_win_round = -1;
+    this.seats = [];                     // anfitrion: [{id,name,bot,permanent_bot,connected,left_at}]
     this.peers = new Map();              // id -> {name, pub}
     this.session = null;                 // anfitrion: partida real
     this.mirror = null;                  // cliente: espejo del estado publico
@@ -98,7 +103,7 @@ export class NetworkManager {
     this.transport.presence({ name: this.name, pub: this.keys ? this.keys.pub : null });
 
     if (host) {
-      this.seats = [{ id: this.transport.id, name: this.name, bot: false, connected: true, left_at: 0 }];
+      this.seats = [{ id: this.transport.id, name: this.name, bot: false, permanent_bot: false, connected: true, left_at: 0 }];
       this.me_seat = 0;
       this._push_lobby();
       this._timers.push(setInterval(() => this._host_housekeeping(), 1000));
@@ -174,10 +179,10 @@ export class NetworkManager {
     this.is_host = true;
     this.host_id = this.transport.id;
     this.host_pub = this.keys ? this.keys.pub : null;
-    this.seats = [{ id: this.transport.id, name: this.name, bot: false, connected: true, left_at: 0 }];
+    this.seats = [{ id: this.transport.id, name: this.name, bot: false, permanent_bot: false, connected: true, left_at: 0 }];
     for (const [id, p] of this.peers) {
       if (id !== this.transport.id && this.seats.length < MAX_SEATS) {
-        this.seats.push({ id, name: p.name, bot: false, connected: true, left_at: 0 });
+        this.seats.push({ id, name: p.name, bot: false, permanent_bot: false, connected: true, left_at: 0 });
       }
     }
     this.me_seat = 0;
@@ -189,25 +194,17 @@ export class NetworkManager {
   _host_housekeeping() {
     if (!this.is_host) return;
     const now = Date.now();
-    let changed = false;
-    for (const s of this.seats) {
-      if (!s.connected && s.id && s.left_at && now - s.left_at > RECONNECT_MS) {
-        s.id = null;                                   // se acabo el plazo de vuelta
-        changed = true;
-      }
-    }
-    const humans = this.seats.filter((s) => s.connected).length;
+    const humans = this.seats.filter((s) => s.connected && !s.permanent_bot).length;
     if (humans === 0) {
       this._empty_since = this._empty_since || now;
       if (now - this._empty_since > EMPTY_ROOM_MS) { this.close(); return; }
     } else this._empty_since = 0;
-    if (changed) { this._apply_bot_seats(); this._push_lobby(); }
   }
 
   _apply_bot_seats() {
     if (!this.session) return;
     for (let i = 0; i < this.seats.length; i++) {
-      this.session.set_bot(i, !!this.seats[i].bot || !this.seats[i].connected || this.session.is_afk(i));
+      this.session.set_bot(i, !!this.seats[i].permanent_bot || !!this.seats[i].bot || !this.seats[i].connected || this.session.is_afk(i));
     }
   }
 
@@ -215,33 +212,71 @@ export class NetworkManager {
   _on_hello(d, from) {
     const id = from || (d && typeof d.id === 'string' ? d.id : null);
     if (!id || id === this.transport.id) return;
+    const cleanName = typeof d.name === 'string' ? d.name.slice(0, 14) : 'Jugador';
     this.peers.set(id, {
-      name: typeof d.name === 'string' ? d.name.slice(0, 14) : 'Jugador',
+      name: cleanName,
       pub: typeof d.pub === 'string' ? d.pub : null,
     });
     if (!this.is_host) return;
     let seat = this.seats.find((s) => s.id === id);
     if (!seat) {
-      // Vuelta dentro de plazo: recupera su asiento si quedo libre.
-      seat = this.seats.find((s) => !s.id && !s.connected);
-      if (seat) { seat.id = id; seat.name = this.peers.get(id).name; }
+      const wantName = cleanName.trim().toLowerCase();
+      seat = this.seats.find((s) => !s.permanent_bot && !s.connected && String(s.name || '').trim().toLowerCase() === wantName);
     }
     if (!seat) {
-      if (this.started) { this._deny(id, 'La partida ya ha empezado.'); return; }
+      // Asiento humano desconectado cuyo id quedo libre tras un relevo.
+      seat = this.seats.find((s) => !s.id && !s.permanent_bot && !s.connected);
+    }
+    if (!seat) {
+      if (this.started || this.session) { this._deny(id, 'La partida ya ha empezado.'); return; }
       if (this.seats.length >= MAX_SEATS) { this._deny(id, 'La sala está llena.'); return; }
-      seat = { id, name: this.peers.get(id).name, bot: false, connected: true, left_at: 0 };
+      seat = { id, name: cleanName, bot: false, permanent_bot: false, connected: true, left_at: 0 };
       this.seats.push(seat);
+    } else {
+      seat.id = id;
+      if (cleanName) seat.name = cleanName;
     }
     seat.connected = true; seat.bot = false; seat.left_at = 0;
     const idx = this.seats.indexOf(seat);
     if (idx >= 0 && this.session?.is_afk(idx)) this.session.resume_human(idx);
     this._apply_bot_seats();
     this._push_lobby();
-    if (this.started) this.send_full();
+    if (this.started || this.session) this.send_full();
   }
 
   _deny(id, reason) {
     this.transport.emit('lobby', { code: this.code, denied: { id, reason }, host: this.transport.id });
+  }
+
+  _wins_list() {
+    if (this.is_host) {
+      return [...this.wins.values()].sort((a, b) => b.wins - a.wins);
+    }
+    return this._wins_cache;
+  }
+
+  _record_win(ev) {
+    if (!this.is_host || !this.session || !Array.isArray(ev)) return;
+    const g = ev.find((e) => e && e.type === 'game_over');
+    if (!g) return;
+    const st = this.session.state;
+    if (this._last_win_round === st.round_number) return;
+    this._last_win_round = st.round_number;
+    let key, label;
+    if (st.teams && can_team_mode(st.player_count)) {
+      const wt = team_of(g.winner, st.player_count);
+      const members = [];
+      for (let i = 0; i < st.player_count; i++) if (team_of(i, st.player_count) === wt) members.push(i);
+      const rawNames = members.map((i) => this.names[i] || `Jugador ${i + 1}`);
+      key = 'team:' + rawNames.map((n) => n.trim().toLowerCase()).sort().join('+');
+      label = rawNames.join(' + ');
+    } else {
+      const wname = this.names[g.winner] || `Jugador ${g.winner + 1}`;
+      key = 'solo:' + wname.trim().toLowerCase();
+      label = wname;
+    }
+    const prev = this.wins.get(key);
+    this.wins.set(key, { key, label, wins: (prev ? prev.wins : 0) + 1 });
   }
 
   _push_lobby(to_lobby = false) {
@@ -254,7 +289,10 @@ export class NetworkManager {
       to_lobby: !!to_lobby,
       rules: this.rules.to_dict(),
       card_style: this.card_style,
-      seats: this.seats.map((s) => ({ id: s.id, name: s.name, bot: s.bot, connected: s.connected })),
+      teams: this.teams,
+      pair_humans: this.pair_humans,
+      wins: this._wins_list(),
+      seats: this.seats.map((s) => ({ id: s.id, name: s.name, bot: s.bot, permanent_bot: !!s.permanent_bot, connected: s.connected })),
     });
     this.cb.on_lobby(this.lobby_info());
   }
@@ -272,9 +310,12 @@ export class NetworkManager {
     this.seats = d.seats.slice(0, MAX_SEATS).map((s) => ({
       id: typeof s.id === 'string' ? s.id : null,
       name: typeof s.name === 'string' ? s.name.slice(0, 14) : 'Jugador',
-      bot: !!s.bot, connected: !!s.connected, left_at: 0,
+      bot: !!s.bot, permanent_bot: !!s.permanent_bot, connected: !!s.connected, left_at: 0,
     }));
     this.me_seat = this.seats.findIndex((s) => s.id === this.transport.id);
+    if (typeof d.teams === 'boolean') this.teams = d.teams;
+    if (typeof d.pair_humans === 'boolean') this.pair_humans = d.pair_humans;
+    if (Array.isArray(d.wins)) this._wins_cache = d.wins;
     if (d.rules) { try { this.rules = RuleSettings.from_dict(d.rules); this.engine = new RulesEngine(this.rules); } catch (e) { /* reglas raras */ } }
     if (typeof d.card_style === 'string') {
       const next = get_card_style(d.card_style).id;
@@ -313,6 +354,9 @@ export class NetworkManager {
       started: this.started,
       sealed: can_seal() && !!this.keys,
       card_style: this.card_style,
+      teams: this.teams,
+      pair_humans: this.pair_humans,
+      wins: this._wins_list(),
       players: this.seats.map((s, i) => ({
         seat: i, name: s.name, bot: s.bot, connected: s.connected,
         you: s.id === (this.transport ? this.transport.id : null),
@@ -333,43 +377,98 @@ export class NetworkManager {
     this._push_lobby();
   }
 
+  set_teams(v) {
+    if (!this.is_host || this.started) return;
+    this.teams = !!v;
+    this._push_lobby();
+  }
+
+  set_pair_humans(v) {
+    if (!this.is_host || this.started) return;
+    this.pair_humans = !!v;
+    this._push_lobby();
+  }
+
+  swap_seats(a, b) {
+    if (!this.is_host || this.started) return;
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a === b) return;
+    if (a < 0 || b < 0 || a >= this.seats.length || b >= this.seats.length) return;
+    const tmp = this.seats[a];
+    this.seats[a] = this.seats[b];
+    this.seats[b] = tmp;
+    this.me_seat = this.seats.findIndex((s) => s.id === (this.transport ? this.transport.id : null));
+    this._push_lobby();
+  }
+
   // --------------------------------------------------------------- arranque
   /** Solo el anfitrion. Completa con bots hasta `player_count`. */
   start(player_count) {
     if (!this.is_host || this.started) return null;
-    const n = Math.max(2, Math.min(MAX_SEATS, player_count || this.seats.length));
-    const bot_names = ['Nina', 'Teo', 'Lia'];
-    while (this.seats.length < n) {
-      this.seats.push({ id: null, name: bot_names[this.seats.length - 1] || `Bot ${this.seats.length}`, bot: true, connected: false, left_at: 0 });
+    const humans = this.seats.filter((s) => !s.permanent_bot);
+    let n = Math.max(2, Math.min(MAX_SEATS, player_count || humans.length));
+    if (this.teams) {
+      n = (n === 6 || humans.length > 4) ? 6 : 4;
     }
-    this.seats = this.seats.slice(0, n);
+    const bot_names = ['Nina', 'Teo', 'Lia', 'Max', 'Sol'];
+    let arranged;
+    if (this.teams && this.pair_humans && humans.length === 2) {
+      arranged = new Array(n).fill(null);
+      arranged[0] = humans[0];
+      arranged[n >> 1] = humans[1];
+      let bi = 0;
+      for (let i = 0; i < n; i++) {
+        if (!arranged[i]) {
+          arranged[i] = { id: null, name: bot_names[bi] || `Bot ${bi + 1}`, bot: true, permanent_bot: true, connected: false, left_at: 0 };
+          bi++;
+        }
+      }
+    } else {
+      arranged = humans.slice(0, n);
+      while (arranged.length < n) {
+        arranged.push({ id: null, name: bot_names[arranged.length - 1] || `Bot ${arranged.length}`, bot: true, permanent_bot: true, connected: false, left_at: 0 });
+      }
+    }
+    this.seats = arranged;
+    this.me_seat = this.seats.findIndex((s) => s.id === (this.transport ? this.transport.id : null));
     this.names = this.seats.map((s) => s.name);
+    const activeTeams = this.teams && can_team_mode(n);
+    this._last_win_round = -1;
     this.session = new GameSession({
       player_count: n,
       rules: this.rules,
       names: this.names,
       bot_seats: this.seats.map((s) => !!s.bot || !s.connected),
       auto_bot_on_timeout: true,
+      teams: activeTeams,
     });
     this.started = true;
     this.seq = 0;
     this._push_lobby();
-    this.cb.on_start({ player_count: n, me: 0, names: this.names, rules: this.rules, card_style: this.card_style, session: this.session });
+    this.cb.on_start({
+      player_count: n,
+      me: this.me_seat,
+      names: this.names,
+      rules: this.rules,
+      card_style: this.card_style,
+      teams: activeTeams,
+      session: this.session,
+    });
     return this.session;
   }
 
   /** Solo el anfitrion: vuelve al vestibulo con el mismo codigo y sin bots previos. */
   return_to_lobby() {
     if (!this.is_host) return false;
-    this.seats = this.seats.filter((s) => s.id && s.connected && !s.bot);
+    this.seats = this.seats.filter((s) => s.id && s.connected && !s.permanent_bot && !s.bot);
     if (!this.seats.length && this.transport) {
-      this.seats = [{ id: this.transport.id, name: this.name, bot: false, connected: true, left_at: 0 }];
+      this.seats = [{ id: this.transport.id, name: this.name, bot: false, permanent_bot: false, connected: true, left_at: 0 }];
     }
     this.me_seat = this.seats.findIndex((s) => s.id === (this.transport ? this.transport.id : null));
     this.names = this.seats.map((s) => s.name);
     this.session = null;
     this.started = false;
     this.seq = 0;
+    this._last_win_round = -1;
     this._push_lobby(true);
     if (this.cb.on_return_lobby) this.cb.on_return_lobby(this.lobby_info());
     return true;
@@ -379,8 +478,17 @@ export class NetworkManager {
     this.names = this.seats.map((s) => s.name);
     const n = this.seats.length;
     this.mirror = new MirrorSession(n, this.rules, this.names, this.me_seat);
+    this.mirror.state.teams = this.teams && can_team_mode(n);
     this.seq = 0;
-    this.cb.on_start({ player_count: n, me: this.me_seat, names: this.names, rules: this.rules, card_style: this.card_style, session: this.mirror });
+    this.cb.on_start({
+      player_count: n,
+      me: this.me_seat,
+      names: this.names,
+      rules: this.rules,
+      card_style: this.card_style,
+      teams: this.mirror.state.teams,
+      session: this.mirror,
+    });
     this.send_intent('resync');
   }
 
@@ -388,6 +496,7 @@ export class NetworkManager {
   /** Anfitrion: publica un lote de eventos ya aplicados a su estado. */
   async broadcast(ev) {
     if (!this.is_host || !this.session || !this.transport) return;
+    this._record_win(ev);
     this.seq += 1;
     const { pub, secrets } = redact(ev);
     this.transport.emit('events', {
@@ -396,6 +505,7 @@ export class NetworkManager {
       secrets: await this._seal_per_seat(secrets),
       hands: await this._seal_hands(),
       state: public_state(this.session),
+      wins: this._wins_list(),
       host_pub: this.host_pub,
     });
   }
@@ -407,6 +517,7 @@ export class NetworkManager {
       seq: this.seq,
       state: public_state(this.session),
       hands: await this._seal_hands(),
+      wins: this._wins_list(),
       host_pub: this.host_pub,
       names: this.names,
       rules: this.rules.to_dict(),
@@ -417,12 +528,20 @@ export class NetworkManager {
   async _seal_hands() {
     const out = {};
     const st = this.session.state;
+    const teams = !!(st.teams && can_team_mode(this.seats.length));
     for (let i = 0; i < this.seats.length; i++) {
       const s = this.seats[i];
       if (!s.id || !s.connected) continue;
       const pub = (this.peers.get(s.id) || {}).pub;
       const hand = st.hands[i].map((c) => c.to_dict());
-      out[s.id] = pub ? await seal(this.keys, pub, hand) : { plain: hand };
+      let payload = hand;
+      if (teams) {
+        const ps = partner_of(i, this.seats.length);
+        if (ps >= 0) {
+          payload = { hand, partner_seat: ps, partner_hand: st.hands[ps].map((c) => c.to_dict()) };
+        }
+      }
+      out[s.id] = pub ? await seal(this.keys, pub, payload) : { plain: payload };
     }
     return out;
   }
@@ -451,6 +570,7 @@ export class NetworkManager {
     if (seq !== this.seq + 1) { this.send_intent('resync'); return; }
     this.seq = seq;
     if (typeof d.host_pub === 'string') this.host_pub = d.host_pub;
+    if (Array.isArray(d.wins)) this._wins_cache = d.wins;
     const mine = await this._open_mine(d.secrets);
     const ev = restore(Array.isArray(d.ev) ? d.ev : [], mine);
     await this._apply_hands(d.hands);
@@ -463,6 +583,7 @@ export class NetworkManager {
     if (this.host_id && from && from !== this.host_id) return;
     if (!this.mirror) return;
     if (typeof d.host_pub === 'string') this.host_pub = d.host_pub;
+    if (Array.isArray(d.wins)) this._wins_cache = d.wins;
     if (Array.isArray(d.names)) this.names = d.names.map((x) => String(x).slice(0, 14));
     if (typeof d.card_style === 'string') {
       const next = get_card_style(d.card_style).id;
@@ -489,8 +610,15 @@ export class NetworkManager {
     if (!hands || typeof hands !== 'object' || !this.mirror) return;
     const box = hands[this.transport.id];
     if (!box) return;
-    const list = Array.isArray(box.plain) ? box.plain : await unseal(this.keys, this.host_pub, box);
-    if (Array.isArray(list)) this.mirror.set_my_hand(list);
+    const val = box.plain !== undefined ? box.plain : await unseal(this.keys, this.host_pub, box);
+    if (Array.isArray(val)) {
+      this.mirror.set_my_hand(val);
+    } else if (val && typeof val === 'object') {
+      if (Array.isArray(val.hand)) this.mirror.set_my_hand(val.hand);
+      if (Number.isInteger(val.partner_seat) && Array.isArray(val.partner_hand)) {
+        this.mirror.set_partner_hand(val.partner_seat, val.partner_hand);
+      }
+    }
   }
 
   // ------------------------------------------------------------ intenciones

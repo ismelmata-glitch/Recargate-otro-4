@@ -15,9 +15,23 @@ export const Phase = Object.freeze({
   GAME_OVER: 'GAME_OVER',
 });
 
+export function can_team_mode(n) {
+  return Number.isInteger(n) && n >= 4 && n % 2 === 0;
+}
+
+export function team_of(seat, n) {
+  return can_team_mode(n) ? seat % (n >> 1) : seat;
+}
+
+export function partner_of(seat, n) {
+  if (!can_team_mode(n) || seat < 0 || seat >= n) return -1;
+  return (seat + (n >> 1)) % n;
+}
+
 export class GameState {
   constructor(player_count = 2, seed = 0) {
     this.player_count = player_count;
+    this.teams = false;
     this.rng = new Rng(seed);
     this.seed = seed;
 
@@ -89,6 +103,7 @@ export class GameState {
   to_public_dict(viewer = -1) {
     return {
       player_count: this.player_count,
+      teams: !!this.teams,
       current: this.current,
       direction: this.direction,
       active_color: this.active_color,

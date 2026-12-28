@@ -1,6 +1,6 @@
 // BotAI: decide usando solo su mano y la informacion publica. Misma API que un humano.
 import { CardType, COLOR_PRIORITY } from './card_data.js';
-import { Phase } from './game_state.js';
+import { Phase, can_team_mode, team_of } from './game_state.js';
 
 export class BotAI {
   constructor(rng) { this.rng = rng; }
@@ -45,8 +45,12 @@ export class BotAI {
     // (1) Ganar.
     if (state.hands[me].length === 1) return { action: 'play', card_id: cards[0].id };
 
-    // (2) Rival con 2 cartas o menos -> carta de robo o salto.
-    const threat = state.active_players.some((p) => p !== me && state.hands[p].length <= 2);
+    // (2) Rival con 2 cartas o menos -> carta de robo o salto (ignora al companero en parejas).
+    const isTeams = !!(state.teams && can_team_mode(state.player_count));
+    const myTeam = isTeams ? team_of(me, state.player_count) : me;
+    const threat = state.active_players.some(
+      (p) => p !== me && (!isTeams || team_of(p, state.player_count) !== myTeam) && state.hands[p].length <= 2,
+    );
     if (threat) {
       const aggressive = cards.filter((c) => c.is_draw
         || c.type === CardType.SKIP || c.type === CardType.SKIP_EVERYONE
@@ -82,7 +86,18 @@ export class BotAI {
     return best;
   }
 
-  choose_swap_target(engine, state, me) { return engine.fewest_cards_rival(state, me); }
+  choose_swap_target(engine, state, me) {
+    if (state.teams && can_team_mode(state.player_count)) {
+      const myTeam = team_of(me, state.player_count);
+      let best = -1, bestN = Infinity;
+      for (const p of state.active_players) {
+        if (p === me || team_of(p, state.player_count) === myTeam) continue;
+        if (state.hands[p].length < bestN) { bestN = state.hands[p].length; best = p; }
+      }
+      if (best >= 0) return best;
+    }
+    return engine.fewest_cards_rival(state, me);
+  }
 
   _color_counts(state, me) {
     const counts = [0, 0, 0, 0];
