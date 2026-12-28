@@ -32,6 +32,7 @@ class Game {
     this.local_card_style = DEFAULT_CARD_STYLE;
     this.card_style = DEFAULT_CARD_STYLE;
     this.seat_choice = 0;     // sillas elegidas por el anfitrion (0 = automatico)
+    this.intent_lock_until = 0; // evita doble envio rapido en modo online
     this.last_t = performance.now();
 
     this.hud = new Hud(this.world, {
@@ -346,10 +347,10 @@ class Game {
       on_return_lobby: (info) => this.back_to_lobby(info),
       on_start: (info) => this.begin_online(info),
       on_card_style: (id) => this.set_card_style(id, { from_remote: true, silent: !this.session }),
-      on_events: (ev) => this.enqueue(ev),
-      on_state: () => { if (this.session) this.sync_all(); },
+      on_events: (ev) => { this.intent_lock_until = 0; this.enqueue(ev); },
+      on_state: () => { this.intent_lock_until = 0; if (this.session) this.sync_all(); },
       // Durante la partida el vestibulo no se ve: el aviso va al HUD.
-      on_error: (t) => { this.lobby_say(t, 'bad'); if (this.session) this.hud.toast(t, 4200); },
+      on_error: (t) => { this.intent_lock_until = 0; this.lobby_say(t, 'bad'); if (this.session) this.hud.toast(t, 4200); },
       // Un aviso que no es un fallo: «espera, que esto va». En gris, no en rojo.
       on_info: (t) => { this.lobby_say(t); if (this.session) this.hud.toast(t, 3000); },
     };
@@ -374,7 +375,7 @@ class Game {
     if (modesEl) modesEl.classList.toggle('hidden', !en_claude);
     $('lobby-mode-claude')?.classList.toggle('on', !srv);
     $('lobby-mode-server')?.classList.toggle('on', srv);
-    $('lobby-server')?.classList.toggle('hidden', !en_claude);
+    $('lobby-server')?.classList.toggle('hidden', !srv);
     $('lobby-hint').textContent = 'Crea una sala e invita a tus amigos mediante el código o enlace para jugar en tiempo real. Los asientos libres se completan con bots.';
     return this.modo_red;
   }
@@ -546,6 +547,7 @@ class Game {
     this.queue.length = 0;
     this.draining = false;
     this.seat_choice = 0;
+    this.intent_lock_until = 0;
     this.hud.show_color_wheel(false);
     this.hud.show_dialog(false);
     this.hud.set_banner(null);
@@ -559,6 +561,7 @@ class Game {
     this.online.close();
     this.online = null;
     this.me = LOCAL;
+    this.intent_lock_until = 0;
     this.lobby_say('');
     $('lobby-entry').classList.remove('hidden');
     $('lobby-room').classList.add('hidden');
@@ -573,9 +576,13 @@ class Game {
    * instante a una jugada imposible: la decision real la toma el anfitrion.
    */
   order(kind, data, local_fn, precheck = null) {
+    if (this.session && kind !== 'resume_play' && this.session.is_afk?.(this.me)) return false;
     if (this.online && !this.online.is_host) {
       if (!this.session || this.draining) return false;
+      const isTurnAction = kind !== 'resume_play' && kind !== 'call_uno' && kind !== 'catch_uno';
+      if (isTurnAction && Date.now() < this.intent_lock_until) return false;
       if (precheck && !precheck()) { this.audio.block(); return false; }
+      if (isTurnAction) this.intent_lock_until = Date.now() + 1200;
       this.online.send_intent(kind, data);
       return true;
     }
@@ -612,7 +619,7 @@ class Game {
   }
 
   try_play(card_id) {
-    if (!this.session) return;
+    if (!this.session || this.session.is_afk?.(this.me)) return false;
     const st = this.session.state;
     let ok = false;
     const eng = this.session.engine;
@@ -658,7 +665,7 @@ class Game {
   }
 
   press_uno() {
-    if (!this.session) return;
+    if (!this.session || this.session.is_afk?.(this.me)) return;
     const st = this.session.state;
     const w = st.uno_window;
     this.audio.unlock();
@@ -667,7 +674,7 @@ class Game {
   }
 
   pick_color(c) {
-    if (!this.session) return;
+    if (!this.session || this.session.is_afk?.(this.me)) return;
     const st = this.session.state;
     const chooser = st.pending_roulette ? st.current : (st.resume ? st.resume.player : st.current);
     if (chooser !== this.me) return;
@@ -676,7 +683,7 @@ class Game {
   }
 
   pick_avatar(i) {
-    if (!this.session) return;
+    if (!this.session || this.session.is_afk?.(this.me)) return;
     const st = this.session.state;
     if (st.phase !== Phase.CHOOSING_SWAP_TARGET) return;
     if (!st.resume || st.resume.player !== this.me) return;
@@ -773,7 +780,7 @@ class Game {
         this.world.reset_parallax();
       }
       if (cancelado || movido) return;
-      if (!this.session || this.draining) return;
+      if (!this.session || this.draining || this.session.is_afk?.(this.me)) return;
       const st = this.session.state;
       if (st.phase !== Phase.PLAYING || st.current !== this.me) return;
       if (this.world.deck_hit()) {

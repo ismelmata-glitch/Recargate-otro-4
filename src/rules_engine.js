@@ -427,8 +427,8 @@ export class RulesEngine {
     ev.push({ type: 'penalty_changed', amount: 0 });
     const alive = this._drawCards(state, p, n, ev);
     if (state.phase === Phase.ROUND_OVER || state.phase === Phase.GAME_OVER) return ev;
-    if (alive) this._advanceTurn(state, ev, 1);
-    else if (!state.eliminated[state.current]) ev.push({ type: 'turn_changed', player: state.current, fresh: true });
+    if (alive || state.eliminated[state.current]) this._advanceTurn(state, ev, 1);
+    else ev.push({ type: 'turn_changed', player: state.current, fresh: true });
     state.phase = Phase.PLAYING;
     return ev;
   }
@@ -559,7 +559,7 @@ export class RulesEngine {
       ev.push({ type: 'challenge_resolved', ...info, challenged: false, success: false });
       const alive = this._drawCards(state, player, amount, ev);
       if (this._roundEnded(state)) return ev;
-      if (alive) this._advanceTurn(state, ev, 1);
+      if (alive || state.eliminated[state.current]) this._advanceTurn(state, ev, 1);
       state.challenge_data = null;
       return ev;
     }
@@ -578,7 +578,7 @@ export class RulesEngine {
     ev.push({ type: 'challenge_resolved', ...info, challenged: true, success: false });
     const alive = this._drawCards(state, player, fail_penalty, ev);
     if (this._roundEnded(state)) return ev;
-    if (alive) this._advanceTurn(state, ev, 1);
+    if (alive || state.eliminated[state.current]) this._advanceTurn(state, ev, 1);
     state.challenge_data = null;
     return ev;
   }

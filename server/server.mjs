@@ -383,7 +383,11 @@ function handle(peer, method, p) {
     case 'rpc_request_challenge': return room.push_events(room.session?.resolve_challenge(seat, !!p.challenge) || []);
     case 'rpc_request_call_uno': return room.push_events(room.session?.call_uno(seat) || []);
     case 'rpc_request_catch_uno': return room.push_events(room.session?.catch_uno(seat, p.target | 0) || []);
-    case 'rpc_request_resume_play': return room.push_events(room.session?.resume_human(seat) || []);
+    case 'rpc_request_resume_play': {
+      const s = room.seats[seat];
+      if (!s || s.is_bot || !s.connected) return;
+      return room.push_events(room.session?.resume_human(seat) || []);
+    }
     case 'rpc_request_full_state': return room.send_full_state(seat);
     case 'rpc_request_leave': {
       room.seats[seat].connected = false;
@@ -404,7 +408,7 @@ function handle(peer, method, p) {
 let last = Date.now();
 setInterval(() => {
   const now = Date.now();
-  const dt = (now - last) / 1000;
+  const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
   last = now;
   for (const [code, room] of rooms) {
     room.tick(dt);

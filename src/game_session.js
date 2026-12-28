@@ -63,7 +63,11 @@ export class GameSession {
     this.bot_seats[seat] = v;
     if (this.actor === seat && !this.finished) {
       if (v) { this.bot_delay = this.bot.think_delay(); this.timer = -1; }
-      else { this.timer = this.timer_total; this.bot_delay = -1; }
+      else {
+        const fallback = this.actor_kind === 'turn' ? TURN_SECONDS : CHOICE_SECONDS;
+        this.timer = this.timer_total > 0 ? this.timer_total : fallback;
+        this.bot_delay = -1;
+      }
     }
     return true;
   }
@@ -81,15 +85,18 @@ export class GameSession {
   set_paused(v) { this.paused = !!v; }
 
   // ------------------------------------------------------------------ intenciones
-  play_card(player, card_id) { return this._emit(this.engine.play_card(this.state, player, card_id)); }
-  jump_in(player, card_id) { return this._emit(this.engine.jump_in(this.state, player, card_id)); }
-  draw(player) { return this._emit(this.engine.draw(this.state, player)); }
-  pass_turn(player) { return this._emit(this.engine.pass_turn(this.state, player)); }
-  choose_color(player, color) { return this._emit(this.engine.choose_color(this.state, player, color)); }
-  choose_swap_target(player, t) { return this._emit(this.engine.choose_swap_target(this.state, player, t)); }
-  resolve_challenge(player, c) { return this._emit(this.engine.resolve_challenge(this.state, player, c)); }
-  call_uno(player) { return this._emit(this.engine.call_uno(this.state, player)); }
-  catch_uno(player, target) { return this._emit(this.engine.catch_uno(this.state, player, target)); }
+  _human_blocked(player) {
+    return player < 0 || player >= this.bot_seats.length || this.is_bot(player) || this.is_afk(player);
+  }
+  play_card(player, card_id) { return this._human_blocked(player) ? [] : this._emit(this.engine.play_card(this.state, player, card_id)); }
+  jump_in(player, card_id) { return this._human_blocked(player) ? [] : this._emit(this.engine.jump_in(this.state, player, card_id)); }
+  draw(player) { return this._human_blocked(player) ? [] : this._emit(this.engine.draw(this.state, player)); }
+  pass_turn(player) { return this._human_blocked(player) ? [] : this._emit(this.engine.pass_turn(this.state, player)); }
+  choose_color(player, color) { return this._human_blocked(player) ? [] : this._emit(this.engine.choose_color(this.state, player, color)); }
+  choose_swap_target(player, t) { return this._human_blocked(player) ? [] : this._emit(this.engine.choose_swap_target(this.state, player, t)); }
+  resolve_challenge(player, c) { return this._human_blocked(player) ? [] : this._emit(this.engine.resolve_challenge(this.state, player, c)); }
+  call_uno(player) { return this._human_blocked(player) ? [] : this._emit(this.engine.call_uno(this.state, player)); }
+  catch_uno(player, target) { return this._human_blocked(player) ? [] : this._emit(this.engine.catch_uno(this.state, player, target)); }
 
   // ------------------------------------------------------------------ reloj
   tick(delta) {

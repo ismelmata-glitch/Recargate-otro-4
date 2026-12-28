@@ -717,6 +717,115 @@ test('en linea: si un humano tarda mucho la IA toma el relevo y resume_human le 
   ok(s.timer > 0, 'restaura el temporizador humano si seguia en su turno');
 });
 
+test('AFK bloquea acciones humanas mientras el bot controla el asiento y evita doble jugada', () => {
+  const s = new GameSession({
+    player_count: 2,
+    rules: RuleSettings.classic(),
+    seed: 101,
+    bot_seats: [false, false],
+    names: ['Ana', 'Beto'],
+    auto_bot_on_timeout: true,
+  });
+  s.start_round();
+  const actor = s.actor;
+  const st = s.state;
+  const card = new CardData(st.active_color, CardType.NUMBER, 5, 'afk_c1');
+  const skip = new CardData(st.active_color, CardType.SKIP, 0, 'afk_s1');
+  st.hands[actor].push(card, skip);
+
+  // Entra en modo AFK (IA toma el relevo y programa bot_delay).
+  const evAfk = s.tick(25);
+  ok(evAfk.some((e) => e.type === 'bot_takeover' && e.player === actor && e.active === true));
+  ok(s.bot_delay > 0, 'la IA tiene retraso programado');
+
+  // Mientras la IA controla el asiento, ningun intento humano debe ejecutarse.
+  eq(s.play_card(actor, card.id).length, 0, 'play_card bloqueado en AFK');
+  eq(s.play_card(actor, skip.id).length, 0, 'play_card de salto bloqueado en AFK');
+  eq(s.draw(actor).length, 0, 'draw bloqueado en AFK');
+  eq(s.pass_turn(actor).length, 0, 'pass_turn bloqueado en AFK');
+  eq(s.choose_color(actor, CardColor.BLUE).length, 0, 'choose_color bloqueado en AFK');
+  eq(s.resolve_challenge(actor, false).length, 0, 'resolve_challenge bloqueado en AFK');
+  eq(s.call_uno(actor).length, 0, 'call_uno bloqueado en AFK');
+  eq(s.catch_uno(actor, 1 - actor).length, 0, 'catch_uno bloqueado en AFK');
+  eq(s.actor, actor, 'el turno no cambio por intentos bloqueados');
+
+  // Al pulsar «Jugar» recupera el control, cancela bot_delay y pasa el turno tras jugar normal.
+  s.resume_human(actor);
+  eq(s.bot_delay, -1, 'se cancela la jugada pendiente del bot');
+  ok(s.timer > 0, 'se restaura el reloj humano');
+  const evPlay = s.play_card(actor, card.id);
+  ok(evPlay.some((e) => e.type === 'card_played' && e.player === actor), 'humano juega al volver');
+  eq(s.state.current, 1 - actor, 'el turno pasa al otro jugador');
+  // Intento rapido consecutivo sobre otra carta valida no debe ejecutarse.
+  eq(s.play_card(actor, skip.id).length, 0, 'segunda carta consecutiva rechazada');
+  eq(s.state.current, 1 - actor, 'el turno sigue siendo del otro jugador');
+});
+
+test('cartas numericas siempre pasan el turno en 2, 3 y 4 jugadores', () => {
+  for (const n of [2, 3, 4]) {
+    const r = RuleSettings.classic();
+    r.zero_rule = false;
+    r.seven_rule = false;
+    const s = new GameSession({
+      player_count: n,
+      rules: r,
+      seed: 200 + n,
+      bot_seats: Array.from({ length: n }, () => false),
+    });
+    s.start_round();
+    const first = s.state.current;
+    const c1 = new CardData(s.state.active_color, CardType.NUMBER, 4, `n${n}_1`);
+    const c2 = new CardData(s.state.active_color, CardType.NUMBER, 4, `n${n}_2`);
+    s.state.hands[first].push(c1, c2);
+    const ev = s.play_card(first, c1.id);
+    ok(ev.some((e) => e.type === 'card_played' && e.player === first));
+    const expectedNext = (first + 1) % n;
+    eq(s.state.current, expectedNext, `con ${n} jugadores pasa al asiento ${expectedNext}`);
+    eq(s.play_card(first, c2.id).length, 0, `no deja jugar doble en ${n} jugadores`);
+  }
+});
+
+test('eliminacion por penalizacion en 3 jugadores avanza el turno al siguiente vivo', () => {
+  const r = RuleSettings.no_mercy();
+  r.stacking_enabled = false;
+  r.mercy_enabled = true;
+  r.mercy_limit = 5;
+  const eng = new RulesEngine(r);
+  const st = new GameState(3, 77);
+  eng.start_round(st, r);
+  st.current = 0;
+  st.direction = 1;
+  st.hands[0] = [new CardData(st.active_color, CardType.DRAW_TWO, 0, 'm_d2')];
+  st.hands[1] = [
+    new CardData(CardColor.RED, CardType.NUMBER, 1, 'm1'),
+    new CardData(CardColor.BLUE, CardType.NUMBER, 2, 'm2'),
+    new CardData(CardColor.GREEN, CardType.NUMBER, 3, 'm3'),
+    new CardData(CardColor.YELLOW, CardType.NUMBER, 4, 'm4'),
+  ];
+  st.hands[2] = [new CardData(CardColor.RED, CardType.NUMBER, 9, 'm5')];
+  st.hands[0].push(new CardData(CardColor.GREEN, CardType.NUMBER, 8, 'm0'));
+  eng.play_card(st, 0, 'm_d2');
+  ok(st.eliminated[1], 'el asiento 1 es eliminado al llegar al limite de misericordia');
+  eq(st.current, 2, 'el turno avanza al asiento 2 vivo, no queda atascado en el eliminado');
+});
+
+test('resume_human no hace nada si el asiento no es AFK y bot_seats siempre rechaza intenciones humanas', () => {
+  const s = new GameSession({
+    player_count: 2,
+    rules: RuleSettings.classic(),
+    seed: 55,
+    bot_seats: [false, true],
+  });
+  s.start_round();
+  s.state.current = 1;
+  s._rearm();
+  const c = new CardData(s.state.active_color, CardType.NUMBER, 3, 'b_c1');
+  s.state.hands[1].push(c);
+  eq(s.play_card(1, c.id).length, 0, 'asiento bot no acepta play_card humano');
+  eq(s.resume_human(1).length, 0, 'resume_human no toma un asiento bot permanente');
+  ok(s.is_bot(1), 'el bot permanente sigue siendo bot');
+});
+
 const stats = [];
 stats.push(['Clasico', runBatch('Clasico', () => RuleSettings.classic(), 1000)]);
 stats.push(['No Mercy', runBatch('No Mercy', () => RuleSettings.no_mercy(), 1000)]);

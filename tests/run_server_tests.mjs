@@ -203,6 +203,18 @@ async function pruebas() {
     c.room.send_intent('play', { card_id: 'no-existe-esta-carta' });
     await dormir(300);
     check('una carta inventada no cuela', c.room.mirror.state.discard.length === pila2);
+
+    // Doble envio rapido con la misma carta: solo debe contarse una vez.
+    const manoAct = c.room.mirror.state.hands[actual];
+    const jugAct = manoAct.find((card) => c.room.mirror.engine.can_play(c.room.mirror.state, actual, card.id));
+    if (jugAct) {
+      const pila3 = c.room.mirror.state.discard.length;
+      c.room.send_intent('play', { card_id: jugAct.id });
+      c.room.send_intent('play', { card_id: jugAct.id });
+      await dormir(300);
+      check('doble envio rapido de la misma carta solo aplica una vez',
+        c.room.mirror.state.discard.length === pila3 + 1);
+    }
   }
 
   // ------------------------------------------------------- caidas

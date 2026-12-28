@@ -528,7 +528,12 @@ export class NetworkManager {
       case 'challenge': ev = s.resolve_challenge(seat, !!d.value); break;
       case 'call_uno':  ev = s.call_uno(seat); break;
       case 'catch_uno': ev = s.catch_uno(seat, Number(d.target)); break;
-      case 'resume_play': ev = s.resume_human(seat); break;
+      case 'resume_play': {
+        const seatObj = this.seats[seat];
+        if (!seatObj || seatObj.bot || !seatObj.connected) return;
+        ev = s.resume_human(seat);
+        break;
+      }
       case 'next_round': ev = s.next_round(); break;
       default: return;
     }
