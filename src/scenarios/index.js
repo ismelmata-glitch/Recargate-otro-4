@@ -14,6 +14,7 @@ import {
   make_planet_tex,
 } from './_shared.js';
 
+import tierra from './tierra.js';
 import clasico from './clasico.js';
 import desierto from './desierto.js';
 import bosque from './bosque.js';
@@ -36,6 +37,7 @@ import zen from './zen.js';
 import arcade from './arcade.js';
 
 const SCENARIO_MODULES = [
+  tierra,
   clasico,
   desierto,
   bosque,

@@ -72,8 +72,11 @@ class Game {
     } catch (err) { /* sin memoria */ }
     this.render_orientation();
     // El escenario elegido la ultima vez, si el navegador lo recuerda.
-    let guardado = DEFAULT_SCENARIO;
-    try { guardado = localStorage.getItem('uno3d_escenario') || DEFAULT_SCENARIO; } catch (err) { /* sin memoria */ }
+    let guardado = 'tierra';
+    try {
+      const g = localStorage.getItem('uno3d_escenario');
+      if (g && g !== 'clasico') guardado = g;
+    } catch (err) { /* sin memoria */ }
     this.scenario = get_scenario(guardado).id;
     this.world.set_scenario(this.scenario);
     let estilo = DEFAULT_CARD_STYLE;
@@ -205,8 +208,7 @@ class Game {
     // Antes esto se adivinaba por el protocolo de la pagina, y en un alojamiento
     // de archivos acababa proponiendo como servidor a quien solo sirve archivos.
     const en_claude = !!(globalThis.claude && globalThis.claude.use);
-    const con_sala = !!document.querySelector('meta[name="cartas-locas-servidor"]');
-    const propio = con_sala ? location.host : '';
+    const propio = (typeof location !== 'undefined' && location.host && location.protocol.startsWith('http')) ? location.host : '';
     try {
       $('lobby-server').value = srv || localStorage.getItem('uno3d_servidor') || propio;
       this.modo_red = srv ? 'servidor'
@@ -366,19 +368,24 @@ class Game {
       this.modo_red = modo;
       try { localStorage.setItem('uno3d_modo_red', modo); } catch (e) {}
     }
+    const en_claude = !!(globalThis.claude && globalThis.claude.use);
     const srv = this.modo_red === 'servidor';
-    $('lobby-mode-claude').classList.toggle('on', !srv);
-    $('lobby-mode-server').classList.toggle('on', srv);
-    $('lobby-server').classList.toggle('hidden', !srv);
-    $('lobby-hint').textContent = srv
-      ? 'La partida la lleva tu servidor: puede irse cualquiera, incluso quien abrió la sala, y los asientos vacíos los juegan bots. Levántalo con «node server/server.mjs --port=9080» y escribe aquí su dirección.'
-      : 'Quien crea la sala lleva la partida y no puede cerrar la pestaña. Hace falta que todos tengan permiso de edición sobre esta página: con acceso de solo lectura el canal no deja enviar nada.';
+    const modesEl = $('lobby-mode-claude')?.parentElement;
+    if (modesEl) modesEl.classList.toggle('hidden', !en_claude);
+    $('lobby-mode-claude')?.classList.toggle('on', !srv);
+    $('lobby-mode-server')?.classList.toggle('on', srv);
+    $('lobby-server')?.classList.toggle('hidden', !en_claude);
+    $('lobby-hint').textContent = 'Crea una sala e invita a tus amigos mediante el código o enlace para jugar en tiempo real. Los asientos libres se completan con bots.';
     return this.modo_red;
   }
 
   /** La direccion del servidor se recuerda entre visitas: se teclea una vez. */
   server_addr() {
-    const v = $('lobby-server').value.trim();
+    let v = $('lobby-server').value.trim();
+    if (!v && typeof location !== 'undefined' && location.host && location.protocol.startsWith('http')) {
+      v = location.host;
+      $('lobby-server').value = v;
+    }
     if (v) { try { localStorage.setItem('uno3d_servidor', v); } catch (e) {} }
     return v;
   }

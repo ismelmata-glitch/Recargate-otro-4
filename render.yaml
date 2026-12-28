@@ -9,7 +9,7 @@
 # frankfurt: en un juego en tiempo real la distancia se nota.
 services:
   - type: web
-    name: cartas-locas-sala
+    name: uno-con-amigos
     runtime: node
     plan: free
     # region: frankfurt

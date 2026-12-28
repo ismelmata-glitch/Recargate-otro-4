@@ -1715,6 +1715,9 @@ export class World3D {
     this._tick_tweens(dt);
     this._tick_bursts(dt);
 
+    if (this.dome) this.dome.rotation.y += dt * 0.035;
+    if (this.halo) this.halo.rotation.y += dt * 0.018;
+
     this.beams.rotation.z += dt * 0.04;
     this.arrow_ring.rotation.y -= dt * 0.85 * this.direction;
     this.diamond.rotation.y += dt * 1.9;
