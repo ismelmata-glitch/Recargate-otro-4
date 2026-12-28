@@ -1,10 +1,9 @@
 // Escenario: Cafetería Europea.
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, finish } from './_shared.js';
 
 function marble_bistro_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   const gr = g.createRadialGradient(440, 420, 40, 512, 512, 540);
   gr.addColorStop(0, '#fcfaf5');
   gr.addColorStop(0.75, '#f0ebe1');
@@ -39,8 +38,7 @@ function marble_bistro_tex() {
 }
 
 function checker_floor_tex() {
-  const c = lienzo(512, 512);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(512, 512, 0.5);
   const s = 64;
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < 8; x++) {
@@ -56,8 +54,7 @@ function checker_floor_tex() {
 }
 
 function chalkboard_tex() {
-  const c = lienzo(512, 256);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(512, 256, 1);
   g.fillStyle = '#1f2924';
   g.fillRect(0, 0, 512, 256);
   g.strokeStyle = 'rgba(255,248,220,0.45)';
@@ -104,52 +101,48 @@ export default {
     cafeFloor.position.y = TABLE_TOP_Y - 4.3;
     G.add(cafeFloor);
 
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a24c, metalness: 0.78, roughness: 0.24 });
+    const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x3e2112, roughness: 0.74 });
+    const metalDarkMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.65, roughness: 0.38 });
+    const pastryMat = new THREE.MeshStandardMaterial({ color: 0xd98a2b, roughness: 0.68 });
+
     const bistroTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.55, 6.48, 0.34, 56),
+      new THREE.CylinderGeometry(6.55, 6.48, 0.34, 36),
       [
-        new THREE.MeshStandardMaterial({ color: 0xc29346, metalness: 0.78, roughness: 0.25 }),
+        brassMat,
         new THREE.MeshStandardMaterial({ map: marble_bistro_tex(), roughness: 0.32, metalness: 0.05 }),
         new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.8 }),
       ],
     );
     bistroTop.position.set(0, TABLE_TOP_Y - 0.17, 0);
     G.add(bistroTop);
-    const brassTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(6.56, 0.09, 12, 56),
-      new THREE.MeshStandardMaterial({ color: 0xd4a24c, metalness: 0.8, roughness: 0.22 }),
-    );
+    const brassTrim = new THREE.Mesh(new THREE.TorusGeometry(6.56, 0.09, 8, 36), brassMat);
     brassTrim.rotation.x = Math.PI / 2;
     brassTrim.position.set(0, TABLE_TOP_Y - 0.06, 0);
     G.add(brassTrim);
-    const bistroPed = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.62, 4.1, 16),
-      new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.65, roughness: 0.38 }),
-    );
+    const bistroPed = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.62, 4.1, 12), metalDarkMat);
     bistroPed.position.set(0, TABLE_TOP_Y - 2.25, 0);
     G.add(bistroPed);
 
     const ceramic = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25 });
-    const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.42, 0.08, 20), ceramic);
+    const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.42, 0.08, 16), ceramic);
     saucer.position.set(-4.6, TABLE_TOP_Y + 0.04, -3.5);
     G.add(saucer);
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.28, 0.48, 20), ceramic);
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.28, 0.48, 16), ceramic);
     cup.position.set(-4.6, TABLE_TOP_Y + 0.31, -3.5);
     G.add(cup);
     const coffee = new THREE.Mesh(
-      new THREE.CircleGeometry(0.31, 18),
+      new THREE.CircleGeometry(0.31, 14),
       new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.35 }),
     );
     coffee.rotation.x = -Math.PI / 2;
     coffee.position.set(-4.6, TABLE_TOP_Y + 0.56, -3.5);
     G.add(coffee);
 
-    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.5, 0.07, 20), ceramic);
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.5, 0.07, 16), ceramic);
     plate.position.set(4.5, TABLE_TOP_Y + 0.035, -3.6);
     G.add(plate);
-    const croissant = new THREE.Mesh(
-      new THREE.TorusGeometry(0.28, 0.13, 10, 16, Math.PI * 1.15),
-      new THREE.MeshStandardMaterial({ color: 0xd98a2b, roughness: 0.68 }),
-    );
+    const croissant = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.13, 8, 12, Math.PI * 1.15), pastryMat);
     croissant.rotation.x = Math.PI / 2;
     croissant.rotation.z = -0.3;
     croissant.position.set(4.5, TABLE_TOP_Y + 0.18, -3.6);
@@ -162,10 +155,7 @@ export default {
     backWall.position.set(0, 3.2, -10.5);
     G.add(backWall);
 
-    const boardFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(6.6, 3.2, 0.22),
-      new THREE.MeshStandardMaterial({ color: 0x3e2112, roughness: 0.72 }),
-    );
+    const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(6.6, 3.2, 0.22), darkWoodMat);
     boardFrame.position.set(-2.6, 5.1, -10.12);
     G.add(boardFrame);
     const board = new THREE.Mesh(
@@ -175,10 +165,7 @@ export default {
     board.position.set(-2.6, 5.1, -9.98);
     G.add(board);
 
-    const winFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(5.6, 4.2, 0.24),
-      new THREE.MeshStandardMaterial({ color: 0x3e2112, roughness: 0.7 }),
-    );
+    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(5.6, 4.2, 0.24), darkWoodMat);
     winFrame.position.set(6.2, 4.6, -10.12);
     G.add(winFrame);
     const winSky = new THREE.Mesh(
@@ -188,10 +175,7 @@ export default {
     winSky.position.set(6.2, 4.6, -9.98);
     G.add(winSky);
 
-    const counter = new THREE.Mesh(
-      new THREE.BoxGeometry(15.5, 2.5, 2.3),
-      new THREE.MeshStandardMaterial({ color: 0x3d2415, roughness: 0.78 }),
-    );
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(15.5, 2.5, 2.3), darkWoodMat);
     counter.position.set(-1.5, TABLE_TOP_Y - 1.15, -8.3);
     G.add(counter);
     const counterTop = new THREE.Mesh(
@@ -207,10 +191,7 @@ export default {
     );
     espBody.position.set(-4.8, TABLE_TOP_Y + 0.98, -8.2);
     G.add(espBody);
-    const espTop = new THREE.Mesh(
-      new THREE.BoxGeometry(2.15, 0.18, 1.3),
-      new THREE.MeshStandardMaterial({ color: 0xd4a24c, metalness: 0.78, roughness: 0.22 }),
-    );
+    const espTop = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.18, 1.3), brassMat);
     espTop.position.set(-4.8, TABLE_TOP_Y + 1.76, -8.2);
     G.add(espTop);
 
@@ -220,27 +201,22 @@ export default {
     );
     dome.position.set(1.6, TABLE_TOP_Y + 0.85, -8.2);
     G.add(dome);
+    const pastryGeo = new THREE.SphereGeometry(0.28, 8, 6);
     for (const px of [0.8, 1.6, 2.4]) {
-      const pastry = new THREE.Mesh(
-        new THREE.SphereGeometry(0.28, 10, 8),
-        new THREE.MeshStandardMaterial({ color: 0xd98a2b, roughness: 0.7 }),
-      );
+      const pastry = new THREE.Mesh(pastryGeo, pastryMat);
       pastry.scale.set(1.2, 0.75, 1);
       pastry.position.set(px, TABLE_TOP_Y + 0.48, -8.2);
       G.add(pastry);
     }
 
+    const cordGeo = new THREE.CylinderGeometry(0.04, 0.04, 3.0, 6);
+    const globeGeo = new THREE.SphereGeometry(0.48, 10, 8);
+    const globeMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
     for (const lx of [-5.2, 0, 5.2]) {
-      const cord = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.04, 0.04, 3.0, 8),
-        new THREE.MeshStandardMaterial({ color: 0x1f2937 }),
-      );
+      const cord = new THREE.Mesh(cordGeo, metalDarkMat);
       cord.position.set(lx, 7.2, -6.2);
       G.add(cord);
-      const globe = new THREE.Mesh(
-        new THREE.SphereGeometry(0.48, 16, 12),
-        new THREE.MeshBasicMaterial({ color: 0xfff3c4 }),
-      );
+      const globe = new THREE.Mesh(globeGeo, globeMat);
       globe.position.set(lx, 5.6, -6.2);
       G.add(globe);
     }

@@ -1,19 +1,18 @@
 // Escenario: Biblioteca Antigua.
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, finish } from './_shared.js';
 
 function library_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   const gr = g.createRadialGradient(512, 512, 40, 512, 512, 520);
   gr.addColorStop(0, '#145a46');
   gr.addColorStop(0.75, '#0b3d2e');
   gr.addColorStop(1, '#05261c');
   g.fillStyle = gr;
   g.fillRect(0, 0, 1024, 1024);
-  for (let i = 0; i < 3500; i++) {
-    g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.05)';
-    g.fillRect(Math.random() * 1024, Math.random() * 1024, 3, 3);
+  for (let i = 0; i < 800; i++) {
+    g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
+    g.fillRect(Math.random() * 1024, Math.random() * 1024, 5, 5);
   }
   g.strokeStyle = 'rgba(217,173,78,0.72)';
   g.lineWidth = 10;
@@ -33,8 +32,7 @@ function library_tex() {
 }
 
 function bookshelf_tex() {
-  const c = lienzo(512, 512);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(512, 512, 0.5);
   g.fillStyle = '#331c0e';
   g.fillRect(0, 0, 512, 512);
   const cols = ['#7f1d1d', '#1e3a5f', '#14532d', '#78350f', '#581c87', '#9a3412', '#1f2937', '#854d0e'];
@@ -80,7 +78,7 @@ export default {
     w.accent.intensity = 0.65;
 
     const deskTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.55, 6.45, 0.42, 48),
+      new THREE.CylinderGeometry(6.55, 6.45, 0.42, 36),
       [
         new THREE.MeshStandardMaterial({ color: 0x45220f, roughness: 0.6 }),
         new THREE.MeshStandardMaterial({ map: library_tex(), roughness: 0.72 }),
@@ -90,7 +88,7 @@ export default {
     deskTop.position.set(0, TABLE_TOP_Y - 0.21, 0);
     G.add(deskTop);
     const deskRim = new THREE.Mesh(
-      new THREE.TorusGeometry(6.56, 0.14, 12, 56),
+      new THREE.TorusGeometry(6.56, 0.14, 8, 36),
       new THREE.MeshStandardMaterial({ color: 0x5c3418, roughness: 0.45 }),
     );
     deskRim.rotation.x = Math.PI / 2;
@@ -104,32 +102,25 @@ export default {
     wall.position.set(0, 3.2, -10.2);
     G.add(wall);
     const shelfTex = bookshelf_tex();
+    const shelfGeo = new THREE.PlaneGeometry(4.8, 9.2);
+    const shelfMat = new THREE.MeshStandardMaterial({ map: shelfTex, roughness: 0.85 });
+    const trimGeo = new THREE.BoxGeometry(0.32, 9.6, 0.4);
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x4a2a14, roughness: 0.7 });
     for (const sx of [-7.8, -2.6, 2.6, 7.8]) {
-      const shelf = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.8, 9.2),
-        new THREE.MeshStandardMaterial({ map: shelfTex, roughness: 0.85 }),
-      );
+      const shelf = new THREE.Mesh(shelfGeo, shelfMat);
       shelf.position.set(sx, 3.2, -9.85);
       G.add(shelf);
-      const trim = new THREE.Mesh(
-        new THREE.BoxGeometry(0.32, 9.6, 0.4),
-        new THREE.MeshStandardMaterial({ color: 0x4a2a14, roughness: 0.7 }),
-      );
+      const trim = new THREE.Mesh(trimGeo, trimMat);
       trim.position.set(sx - 2.45, 3.2, -9.75);
       G.add(trim);
     }
 
     const bLamp = new THREE.Group();
-    const bBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.52, 0.14, 16),
-      new THREE.MeshStandardMaterial({ color: 0xc29346, metalness: 0.8, roughness: 0.24 }),
-    );
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xc29346, metalness: 0.8, roughness: 0.24 });
+    const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 0.14, 12), brassMat);
     bBase.position.y = 0.07;
     bLamp.add(bBase);
-    const bStem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.07, 0.07, 1.35, 10),
-      new THREE.MeshStandardMaterial({ color: 0xc29346, metalness: 0.8, roughness: 0.24 }),
-    );
+    const bStem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.35, 8), brassMat);
     bStem.position.y = 0.75;
     bLamp.add(bStem);
     const bShade = new THREE.Mesh(

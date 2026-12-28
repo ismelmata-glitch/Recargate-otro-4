@@ -308,12 +308,35 @@ function paint_holo_emblem(canvas, spec, hex) {
   g.restore();
 }
 
+const CLOUD_PUFF_GEO = new THREE.SphereGeometry(1, 10, 8);
+CLOUD_PUFF_GEO.userData.compartida = true;
+const CLOUD_MATS = new Map();
+
+function get_cloud_mat(color) {
+  const key = color || 0xffffff;
+  let mat = CLOUD_MATS.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.95, flatShading: true });
+    mat.userData.compartida = true;
+    CLOUD_MATS.set(key, mat);
+  }
+  return mat;
+}
+
 function dispose_deep(obj) {
   obj.traverse((o) => {
-    if (o.geometry && o.geometry !== CORE_GEO && o.geometry !== FACE_GEO && o.geometry !== HL_GEO) o.geometry.dispose?.();
+    if (
+      o.geometry &&
+      o.geometry !== CORE_GEO &&
+      o.geometry !== FACE_GEO &&
+      o.geometry !== HL_GEO &&
+      !o.geometry.userData?.compartida
+    ) {
+      o.geometry.dispose?.();
+    }
     const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
     for (const m of mats) {
-      if (m === CORE_MAT) continue;
+      if (m === CORE_MAT || m.userData?.compartida) continue;
       // Las caras de las cartas estan en una cache compartida: se reparten
       // entre la mano, los abanicos de los rivales, el mazo y cada carta que
       // vuela. Destruirlas aqui las borraba de la memoria de video y la
@@ -326,12 +349,26 @@ function dispose_deep(obj) {
   });
 }
 
+function detect_software_gl() {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (!gl) return false;
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    return /swiftshader|llvmpipe|software|angle.*swiftshader/i.test(String(renderer || ''));
+  } catch {
+    return false;
+  }
+}
+
 export class World3D {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const isSoftwareGl = detect_software_gl();
+    this.renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = false;
     container.appendChild(this.renderer.domElement);
@@ -401,19 +438,19 @@ export class World3D {
     // planeta queda exactamente donde se apoyan las cartas.
     this.planet_center = new THREE.Vector3(0, TABLE_TOP_Y - PLANET_R, 0);
     this.planet_mat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.02 });
-    this.dome = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R, 56, 40), this.planet_mat);
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R, 40, 28), this.planet_mat);
     this.dome.position.copy(this.planet_center);
     this.scene.add(this.dome);
 
     this.halo_mat = new THREE.MeshBasicMaterial({
       color: 0x7dd3fc, transparent: true, opacity: 0.16, side: THREE.BackSide, depthWrite: false,
     });
-    this.halo = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R + 0.48, 36, 28), this.halo_mat);
+    this.halo = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R + 0.48, 28, 20), this.halo_mat);
     this.halo.position.copy(this.planet_center);
     this.scene.add(this.halo);
 
     this.ring = new THREE.Mesh(
-      new THREE.RingGeometry(PLANET_R + 1.4, PLANET_R + 3.2, 64),
+      new THREE.RingGeometry(PLANET_R + 1.4, PLANET_R + 3.2, 48),
       new THREE.MeshBasicMaterial({
         color: 0x22d3ee, transparent: true, opacity: 0.36, side: THREE.DoubleSide,
         depthWrite: false, blending: THREE.AdditiveBlending,
@@ -847,7 +884,10 @@ export class World3D {
       beams_mat: this.beams_mat, halo_mat: this.halo_mat, planet_mat: this.planet_mat,
       aurora: this.aurora, ring: this.ring,
       animated: this.animated,
-      sky: (a, b, c, stars) => { this.scene.background = make_sky_tex(a, b, c, stars); },
+      sky: (a, b, c, stars) => {
+        if (this.scene.background && this.scene.background.isTexture) this.scene.background.dispose();
+        this.scene.background = make_sky_tex(a, b, c, stars);
+      },
       fog: (hex, near, far) => { this.scene.fog = hex === null ? null : new THREE.Fog(hex, near, far); },
       place: (obj, theta, phi, hOff) => this.place_on_planet(obj, theta, phi, hOff),
       cloud: (x, y, z, s, color) => this._cloud(x, y, z, s, color),
@@ -932,11 +972,12 @@ export class World3D {
   }
 
   _cloud(x, y, z, s, color) {
-    const mat = new THREE.MeshStandardMaterial({ color: color || 0xffffff, roughness: 0.95, flatShading: true });
+    const mat = get_cloud_mat(color);
     const cloud = new THREE.Group();
     for (const [dx, dy, dz, r] of [[0, 0, 0, 1.5], [-1.5, -0.25, 0.2, 1.05], [1.45, -0.3, -0.15, 1.15], [0.6, 0.55, 0.3, 0.95], [-0.7, 0.4, -0.25, 0.85]]) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), mat);
+      const puff = new THREE.Mesh(CLOUD_PUFF_GEO, mat);
       puff.position.set(dx, dy, dz);
+      puff.scale.setScalar(r);
       cloud.add(puff);
     }
     cloud.position.set(x, y, z);

@@ -1,12 +1,11 @@
 // Escenario: Planeta Tierra 3D.
 // Océanos azules profundos, continentes verdes y dorados, atmósfera celeste y nubes flotantes.
 import * as THREE from '../../vendor/three.module.js';
-import { lienzo, finish } from './_shared.js';
+import { scaled_canvas, finish } from './_shared.js';
 
 /** Genera una textura esférica procedural de la Tierra con continentes, costas y nubes. */
 function make_earth_texture() {
-  const c = lienzo(1024, 512);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 512, 0.5);
 
   // 1. Océanos profundos con gradiente de profundidad
   const ocean = g.createRadialGradient(512, 256, 40, 512, 256, 480);
@@ -160,9 +159,10 @@ export default {
 
     const satGroup = new THREE.Group();
     const satBody = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.8), satMat);
-    const panelL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 0.6), panelMat);
+    const panelGeo = new THREE.BoxGeometry(1.4, 0.04, 0.6);
+    const panelL = new THREE.Mesh(panelGeo, panelMat);
     panelL.position.x = -1.0;
-    const panelR = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.04, 0.6), panelMat);
+    const panelR = new THREE.Mesh(panelGeo, panelMat);
     panelR.position.x = 1.0;
     satGroup.add(satBody, panelL, panelR);
 

@@ -8,11 +8,41 @@ export const PLANET_R = 12.0;
 export const TABLE_TOP_Y = -0.22;
 const ANISO = 4;
 
+const _dummy = new THREE.Object3D();
+const RIVET_GEO = new THREE.SphereGeometry(1, 8, 6);
+RIVET_GEO.userData.compartida = true;
+
 export function lienzo(w, h) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   return c;
+}
+
+/** Lienzo escalado: conserva el espacio de coordenadas logico (p.ej. 1024x1024)
+ *  mientras sube una textura mucho mas ligera a la GPU (p.ej. 512x512). */
+export function scaled_canvas(logicalW, logicalH, scale = 0.5) {
+  const c = lienzo(Math.max(1, Math.round(logicalW * scale)), Math.max(1, Math.round(logicalH * scale)));
+  const g = c.getContext('2d');
+  g.scale(scale, scale);
+  return { canvas: c, ctx: g };
+}
+
+/** Crea un anillo de remaches en una sola llamada de dibujo con InstancedMesh. */
+export function add_rivets(parent, count, radius, y, rivetRadius, mat, startAngle = 0) {
+  const mesh = new THREE.InstancedMesh(RIVET_GEO, mat, count);
+  for (let i = 0; i < count; i++) {
+    const a = startAngle + (i / count) * Math.PI * 2;
+    _dummy.position.set(Math.cos(a) * radius, y, Math.sin(a) * radius);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.scale.setScalar(rivetRadius);
+    _dummy.updateMatrix();
+    mesh.setMatrixAt(i, _dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  parent.add(mesh);
+  return mesh;
 }
 
 export function finish(canvas, aniso = true) {
@@ -24,19 +54,21 @@ export function finish(canvas, aniso = true) {
 
 /** Cielo: un degradado vertical de tres paradas, con estrellas si hace falta. */
 export function make_sky_tex(topCol, midCol, botCol, addStars) {
-  const c = lienzo(512, 512);
+  const W = 512;
+  const H = 288;
+  const c = lienzo(W, H);
   const g = c.getContext('2d');
-  const gr = g.createLinearGradient(0, 0, 0, 512);
+  const gr = g.createLinearGradient(0, 0, 0, H);
   gr.addColorStop(0, topCol);
   gr.addColorStop(0.55, midCol);
   gr.addColorStop(1, botCol);
   g.fillStyle = gr;
-  g.fillRect(0, 0, 512, 512);
+  g.fillRect(0, 0, W, H);
   if (addStars) {
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 110; i++) {
       g.fillStyle = `rgba(255,255,255,${0.35 + Math.random() * 0.65})`;
       g.beginPath();
-      g.arc(Math.random() * 512, Math.random() * 420, 0.8 + Math.random() * 1.6, 0, Math.PI * 2);
+      g.arc(Math.random() * W, Math.random() * (H * 0.82), 0.7 + Math.random() * 1.1, 0, Math.PI * 2);
       g.fill();
     }
   }

@@ -1,10 +1,9 @@
 // Escenario: Mesa de Café.
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, finish } from './_shared.js';
 
 function cafe_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   g.fillStyle = '#7a4a24';
   g.fillRect(0, 0, 1024, 1024);
   for (let i = 0; i < 120; i++) {
@@ -52,7 +51,7 @@ export default {
     w.accent.intensity = 1.0;
 
     const cafeTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.55, 6.55, 0.38, 48),
+      new THREE.CylinderGeometry(6.55, 6.55, 0.38, 36),
       [
         new THREE.MeshStandardMaterial({ color: 0x45220f }),
         new THREE.MeshStandardMaterial({ map: cafe_tex(), roughness: 0.65 }),
@@ -63,7 +62,7 @@ export default {
     G.add(cafeTop);
 
     const mug = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.28, 0.56, 16),
+      new THREE.CylinderGeometry(0.32, 0.28, 0.56, 12),
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
     );
     mug.position.set(-4.3, TABLE_TOP_Y + 0.28, -3.6);

@@ -1,10 +1,9 @@
 // Escenario: Piso de la Sala (alfombra cálida y sofá).
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, finish } from './_shared.js';
 
 function hardwood_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   const tones = ['#a47148', '#b07d52', '#95643c', '#bc8a5f'];
   const rows = 8;
   const h = 1024 / rows;
@@ -35,8 +34,7 @@ function hardwood_tex() {
 }
 
 function rug_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   g.fillStyle = '#efe1cc';
   g.fillRect(0, 0, 1024, 1024);
   for (let i = 0; i < 1024; i += 8) {
@@ -103,15 +101,16 @@ export default {
     floor.position.y = TABLE_TOP_Y - 0.08;
     G.add(floor);
 
+    const rugSideMat = new THREE.MeshStandardMaterial({ color: 0xc26d4f, roughness: 0.95 });
     const rug = new THREE.Mesh(
       new THREE.BoxGeometry(15.2, 0.08, 13.4),
       [
-        new THREE.MeshStandardMaterial({ color: 0xc26d4f, roughness: 0.95 }),
-        new THREE.MeshStandardMaterial({ color: 0xc26d4f, roughness: 0.95 }),
+        rugSideMat,
+        rugSideMat,
         new THREE.MeshStandardMaterial({ map: rug_tex(), roughness: 0.94 }),
         new THREE.MeshStandardMaterial({ color: 0x8f4e38, roughness: 0.98 }),
-        new THREE.MeshStandardMaterial({ color: 0xc26d4f, roughness: 0.95 }),
-        new THREE.MeshStandardMaterial({ color: 0xc26d4f, roughness: 0.95 }),
+        rugSideMat,
+        rugSideMat,
       ],
     );
     rug.position.set(0, TABLE_TOP_Y - 0.04, 0);
@@ -123,10 +122,8 @@ export default {
     );
     wall.position.set(0, TABLE_TOP_Y + 7.9, -10.8);
     G.add(wall);
-    const baseboard = new THREE.Mesh(
-      new THREE.BoxGeometry(44, 0.75, 0.16),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }),
-    );
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
+    const baseboard = new THREE.Mesh(new THREE.BoxGeometry(44, 0.75, 0.16), whiteMat);
     baseboard.position.set(0, TABLE_TOP_Y + 0.3, -10.45);
     G.add(baseboard);
 
@@ -139,20 +136,23 @@ export default {
     const back = new THREE.Mesh(new THREE.BoxGeometry(11.6, 2.3, 0.75), fabric);
     back.position.set(0, 1.9, -1.12);
     sofa.add(back);
+    const armGeo = new THREE.BoxGeometry(0.75, 1.85, 3.0);
     for (const ax of [-5.5, 5.5]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.85, 3.0), fabric);
+      const arm = new THREE.Mesh(armGeo, fabric);
       arm.position.set(ax, 1.35, 0);
       sofa.add(arm);
     }
+    const footGeo = new THREE.CylinderGeometry(0.14, 0.1, 0.42, 8);
     for (const [fx, fz] of [[-5.1, -1.1], [5.1, -1.1], [-5.1, 1.1], [5.1, 1.1]]) {
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.1, 0.42, 10), wood);
+      const foot = new THREE.Mesh(footGeo, wood);
       foot.position.set(fx, 0.21, fz);
       sofa.add(foot);
     }
     const pillowCols = [0xd97757, 0xeab308, 0xfef3c7];
+    const pillowGeo = new THREE.BoxGeometry(1.35, 1.15, 0.45);
     [[-3.9, 0.22], [-0.4, -0.14], [3.8, -0.22]].forEach(([px, rot], idx) => {
       const pil = new THREE.Mesh(
-        new THREE.BoxGeometry(1.35, 1.15, 0.45),
+        pillowGeo,
         new THREE.MeshStandardMaterial({ color: pillowCols[idx], roughness: 0.88 }),
       );
       pil.position.set(px, 1.85, -0.45);
@@ -163,10 +163,7 @@ export default {
     sofa.position.set(-0.5, TABLE_TOP_Y - 0.08, -8.4);
     G.add(sofa);
 
-    const winFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(5.6, 4.0, 0.22),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }),
-    );
+    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(5.6, 4.0, 0.22), whiteMat);
     winFrame.position.set(6.8, 5.2, -10.42);
     G.add(winFrame);
     const winGlass = new THREE.Mesh(
@@ -176,8 +173,9 @@ export default {
     winGlass.position.set(6.8, 5.2, -10.28);
     G.add(winGlass);
     const curtainMat = new THREE.MeshStandardMaterial({ color: 0xf7ede0, roughness: 0.92 });
+    const curtainGeo = new THREE.BoxGeometry(0.95, 5.2, 0.28);
     for (const cx of [4.1, 9.5]) {
-      const curt = new THREE.Mesh(new THREE.BoxGeometry(0.95, 5.2, 0.28), curtainMat);
+      const curt = new THREE.Mesh(curtainGeo, curtainMat);
       curt.position.set(cx, 4.8, -10.18);
       G.add(curt);
     }
@@ -196,20 +194,15 @@ export default {
     G.add(art);
 
     const lamp = new THREE.Group();
-    const lampBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.65, 0.72, 0.14, 18),
-      new THREE.MeshStandardMaterial({ color: 0xc29346, metalness: 0.72, roughness: 0.28 }),
-    );
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xc29346, metalness: 0.72, roughness: 0.28 });
+    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.72, 0.14, 14), brassMat);
     lampBase.position.y = 0.07;
     lamp.add(lampBase);
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.08, 5.4, 10),
-      new THREE.MeshStandardMaterial({ color: 0xc29346, metalness: 0.72, roughness: 0.28 }),
-    );
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 5.4, 8), brassMat);
     pole.position.y = 2.7;
     lamp.add(pole);
     const shade = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.55, 0.98, 1.25, 20, 1, true),
+      new THREE.CylinderGeometry(0.55, 0.98, 1.25, 16, 1, true),
       new THREE.MeshStandardMaterial({
         color: 0xfff5db,
         emissive: 0xffd080,
@@ -224,23 +217,23 @@ export default {
     G.add(lamp);
 
     const pot = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.68, 0.5, 1.15, 16),
+      new THREE.CylinderGeometry(0.68, 0.5, 1.15, 12),
       new THREE.MeshStandardMaterial({ color: 0xc26d4f, roughness: 0.85 }),
     );
     pot.position.set(-8.6, TABLE_TOP_Y + 0.5, -7.6);
     G.add(pot);
     const foliage = new THREE.Mesh(
-      new THREE.SphereGeometry(1.25, 14, 12),
+      new THREE.SphereGeometry(1.25, 12, 10),
       new THREE.MeshStandardMaterial({ color: 0x3b8c4e, roughness: 0.75 }),
     );
     foliage.position.set(-8.6, TABLE_TOP_Y + 2.0, -7.6);
     G.add(foliage);
 
     const sideT = new THREE.Group();
-    const sTop = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.2, 0.16, 20), wood);
+    const sTop = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.2, 0.16, 16), wood);
     sTop.position.y = 1.5;
     sideT.add(sTop);
-    const sLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.5, 12), wood);
+    const sLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.5, 10), wood);
     sLeg.position.y = 0.75;
     sideT.add(sLeg);
     const book1 = new THREE.Mesh(

@@ -1,10 +1,9 @@
 // Escenario: Jardín Zen.
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, finish } from './_shared.js';
 
 function zen_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   g.fillStyle = '#e7d5a8';
   g.fillRect(0, 0, 1024, 1024);
   for (let i = 0; i < 160; i++) {
@@ -50,7 +49,7 @@ export default {
     w.accent.intensity = 0.6;
 
     const zenTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.5, 6.4, 0.36, 48),
+      new THREE.CylinderGeometry(6.5, 6.4, 0.36, 36),
       [
         new THREE.MeshStandardMaterial({ color: 0xa16207, roughness: 0.65 }),
         new THREE.MeshStandardMaterial({ map: zen_tex(), roughness: 0.55 }),
@@ -65,22 +64,21 @@ export default {
     );
     zenBack.position.set(0, 3.0, -9.8);
     G.add(zenBack);
+    const caneGeo = new THREE.CylinderGeometry(0.16, 0.18, 7.4, 8);
+    const caneMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.7 });
     for (const bx of [-7.4, 7.4]) {
-      const cane = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.18, 7.4, 10),
-        new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.7 }),
-      );
+      const cane = new THREE.Mesh(caneGeo, caneMat);
       cane.position.set(bx, TABLE_TOP_Y + 2.1, -6.2);
       G.add(cane);
     }
     const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.3, 3.2, 10),
+      new THREE.CylinderGeometry(0.22, 0.3, 3.2, 8),
       new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 }),
     );
     trunk.position.set(-5.4, TABLE_TOP_Y - 0.1, -8.2);
     G.add(trunk);
     const bloom = new THREE.Mesh(
-      new THREE.SphereGeometry(1.7, 16, 12),
+      new THREE.SphereGeometry(1.7, 12, 9),
       new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.8, flatShading: true }),
     );
     bloom.position.set(-5.4, TABLE_TOP_Y + 2.3, -8.2);

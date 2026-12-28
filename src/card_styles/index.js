@@ -22,6 +22,7 @@ import {
   card_marks,
 } from './_shared.js';
 import clasico from './clasico.js';
+import tierra from './tierra.js';
 import desierto from './desierto.js';
 import bosque from './bosque.js';
 import artico from './artico.js';
@@ -41,11 +42,23 @@ import lounge from './lounge.js';
 import taberna from './taberna.js';
 import zen from './zen.js';
 import arcade from './arcade.js';
+import observatorio from './observatorio.js';
+import alquimia from './alquimia.js';
+import casino_noir from './casino_noir.js';
+import ciber_tokio from './ciber_tokio.js';
+import cristal_hielo from './cristal_hielo.js';
+import estudio_synth from './estudio_synth.js';
+import invernadero from './invernadero.js';
+import museo_egipcio from './museo_egipcio.js';
+import pirata_galeon from './pirata_galeon.js';
+import steampunk from './steampunk.js';
+import templo_sakura from './templo_sakura.js';
 import neon from './neon.js';
 import dorado from './dorado.js';
 
 const STYLE_MODULES = [
   clasico,
+  tierra,
   desierto,
   bosque,
   artico,
@@ -65,6 +78,17 @@ const STYLE_MODULES = [
   taberna,
   zen,
   arcade,
+  observatorio,
+  alquimia,
+  casino_noir,
+  ciber_tokio,
+  cristal_hielo,
+  estudio_synth,
+  invernadero,
+  museo_egipcio,
+  pirata_galeon,
+  steampunk,
+  templo_sakura,
   neon,
   dorado,
 ];

@@ -1,10 +1,9 @@
 // Escenario: Nave Espacial.
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, finish } from './_shared.js';
 
 function scifi_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   g.fillStyle = '#0f172a';
   g.fillRect(0, 0, 1024, 1024);
   g.strokeStyle = 'rgba(34,211,238,0.14)';
@@ -70,13 +69,13 @@ export default {
     deckTop.position.set(0, TABLE_TOP_Y - 0.22, 0);
     G.add(deckTop);
     const ped = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.3, 3.1, 3.8, 24),
+      new THREE.CylinderGeometry(2.3, 3.1, 3.8, 16),
       new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.25 }),
     );
     ped.position.set(0, TABLE_TOP_Y - 2.32, 0);
     G.add(ped);
     const ledRing = new THREE.Mesh(
-      new THREE.TorusGeometry(6.52, 0.08, 12, 6),
+      new THREE.TorusGeometry(6.52, 0.08, 8, 6),
       new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
     );
     ledRing.rotation.x = Math.PI / 2;
@@ -84,14 +83,15 @@ export default {
     G.add(ledRing);
 
     const ribMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.32 });
+    const ribGeo = new THREE.BoxGeometry(0.8, 12, 1.2);
     for (const rx of [-8.5, 8.5]) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.8, 12, 1.2), ribMat);
+      const rib = new THREE.Mesh(ribGeo, ribMat);
       rib.position.set(rx, 2.2, -7.8);
       rib.rotation.z = rx < 0 ? -0.22 : 0.22;
       G.add(rib);
     }
     const moon = new THREE.Mesh(
-      new THREE.SphereGeometry(2.6, 28, 22),
+      new THREE.SphereGeometry(2.6, 18, 14),
       new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0c4a6e, roughness: 0.6 }),
     );
     moon.position.set(4.5, 4.2, -16.5);

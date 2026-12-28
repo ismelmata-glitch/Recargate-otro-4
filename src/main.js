@@ -1035,6 +1035,8 @@ class Game {
       else if (f === 'interior') tab.textContent = `Mesas y Naves (${interiores})`;
       else if (f === 'special') tab.textContent = `Especiales (${especiales})`;
     }
+    const stylesBadge = $('menu-styles-badge');
+    if (stylesBadge) stylesBadge.textContent = `🃏 ${CARD_STYLES.length} Estilos de Baraja`;
     const matchBtn = $('card-styles-match');
     if (matchBtn) {
       const match = get_card_style(this.scenario);

@@ -13,7 +13,7 @@ services:
     runtime: node
     plan: free
     # region: frankfurt
-    buildCommand: npm install
+    buildCommand: npm install && npm run build
     startCommand: node server/server.mjs
     healthCheckPath: /salud
     autoDeploy: true

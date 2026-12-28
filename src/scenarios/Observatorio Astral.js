@@ -1,10 +1,9 @@
 // Escenario: Observatorio Astral.
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, add_rivets, finish } from './_shared.js';
 
 function observatorio_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
 
   // Fondo radial azul medianoche
   const bg = g.createRadialGradient(512, 512, 40, 512, 512, 512);
@@ -156,7 +155,7 @@ export default {
 
     // Mesa circular de carta celeste
     const obsTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.55, 6.25, 0.42, 48),
+      new THREE.CylinderGeometry(6.55, 6.25, 0.42, 36),
       [
         new THREE.MeshStandardMaterial({ color: 0x2c1b12, metalness: 0.25, roughness: 0.65 }),
         new THREE.MeshStandardMaterial({ map: observatorio_tex(), roughness: 0.42, metalness: 0.28 }),
@@ -168,38 +167,33 @@ export default {
 
     // Pedestal inferior
     const pedestal = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.2, 4.4, 1.5, 24),
+      new THREE.CylinderGeometry(3.2, 4.4, 1.5, 20),
       stoneMat,
     );
     pedestal.position.set(0, TABLE_TOP_Y - 1.17, 0);
     G.add(pedestal);
 
-    // Bisel de bronce y remaches decorativos bajo TABLE_TOP_Y
+    // Bisel de bronce y remaches instanciados bajo TABLE_TOP_Y
     const obsRim = new THREE.Mesh(
-      new THREE.TorusGeometry(6.58, 0.1, 14, 64),
+      new THREE.TorusGeometry(6.58, 0.1, 8, 40),
       brassMat,
     );
     obsRim.rotation.x = Math.PI / 2;
     obsRim.position.set(0, TABLE_TOP_Y - 0.13, 0);
     G.add(obsRim);
 
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 10), goldMat);
-      rivet.position.set(Math.cos(a) * 6.58, TABLE_TOP_Y - 0.05, Math.sin(a) * 6.58);
-      G.add(rivet);
-    }
+    add_rivets(G, 12, 6.58, TABLE_TOP_Y - 0.05, 0.045, goldMat);
 
     // Arco de cúpula del observatorio al fondo
     const domeArch = new THREE.Mesh(
-      new THREE.TorusGeometry(8.8, 0.22, 10, 48, Math.PI),
+      new THREE.TorusGeometry(8.8, 0.22, 8, 32, Math.PI),
       stoneMat,
     );
     domeArch.position.set(0, TABLE_TOP_Y - 1.5, -10.2);
     G.add(domeArch);
 
     const archTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(8.45, 0.055, 8, 48, Math.PI),
+      new THREE.TorusGeometry(8.45, 0.055, 6, 32, Math.PI),
       brassMat,
     );
     archTrim.position.set(0, TABLE_TOP_Y - 1.5, -10.1);
@@ -207,7 +201,7 @@ export default {
 
     // Esfera armilar colgando del arco
     const rod = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.035, 0.035, 2.25, 8),
+      new THREE.CylinderGeometry(0.035, 0.035, 2.25, 6),
       brassMat,
     );
     rod.position.set(0, TABLE_TOP_Y + 5.975, -10.2);
@@ -219,53 +213,62 @@ export default {
       { r: 1.15, t: 0.05, mat: new THREE.MeshBasicMaterial({ color: 0xfde68a }), rot: [-0.4, Math.PI / 3, 0.5] },
     ];
     for (const cfg of armRings) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(cfg.r, cfg.t, 10, 40), cfg.mat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(cfg.r, cfg.t, 8, 28), cfg.mat);
       ring.position.set(0, TABLE_TOP_Y + 3.0, -10.2);
       ring.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
       G.add(ring);
     }
 
     const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.42, 16, 16),
+      new THREE.SphereGeometry(0.42, 12, 10),
       new THREE.MeshBasicMaterial({ color: 0xfef08a }),
     );
     core.position.set(0, TABLE_TOP_Y + 3.0, -10.2);
     G.add(core);
 
-    // Columnas laterales con faroles astrales
+    // Columnas laterales con faroles astrales (geometrías compartidas)
+    const plinthGeo = new THREE.BoxGeometry(2.3, 0.7, 2.0);
+    const shaftGeo = new THREE.CylinderGeometry(0.62, 0.74, 4.3, 12);
+    const collarGeo = new THREE.TorusGeometry(1, 0.055, 6, 16);
+    const capGeo = new THREE.BoxGeometry(1.9, 0.36, 1.8);
+    const cupGeo = new THREE.CylinderGeometry(0.28, 0.36, 0.18, 10);
+    const orbGeo = new THREE.SphereGeometry(0.36, 12, 10);
+    const haloGeo = new THREE.TorusGeometry(0.56, 0.045, 6, 20);
+
     for (const mx of [-8.2, 8.2]) {
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.7, 2.0), stoneMat);
+      const plinth = new THREE.Mesh(plinthGeo, stoneMat);
       plinth.position.set(mx, TABLE_TOP_Y - 1.15, -8.5);
       G.add(plinth);
 
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.74, 4.3, 16), stoneMat);
+      const shaft = new THREE.Mesh(shaftGeo, stoneMat);
       shaft.position.set(mx, TABLE_TOP_Y + 1.35, -8.5);
       G.add(shaft);
 
       for (const cy of [-0.55, 1.35, 3.35]) {
         const collarR = 0.74 - 0.12 * ((cy + 0.8) / 4.3) + 0.02;
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(collarR, 0.055, 8, 20), brassMat);
+        const collar = new THREE.Mesh(collarGeo, brassMat);
+        collar.scale.set(collarR, collarR, 1);
         collar.rotation.x = Math.PI / 2;
         collar.position.set(mx, TABLE_TOP_Y + cy, -8.5);
         G.add(collar);
       }
 
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.36, 1.8), stoneMat);
+      const cap = new THREE.Mesh(capGeo, stoneMat);
       cap.position.set(mx, TABLE_TOP_Y + 3.68, -8.5);
       G.add(cap);
 
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.18, 12), brassMat);
+      const cup = new THREE.Mesh(cupGeo, brassMat);
       cup.position.set(mx, TABLE_TOP_Y + 3.95, -8.5);
       G.add(cup);
 
       const orb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.36, 16, 16),
+        orbGeo,
         new THREE.MeshBasicMaterial({ color: mx < 0 ? 0x93c5fd : 0xfde68a }),
       );
       orb.position.set(mx, TABLE_TOP_Y + 4.34, -8.5);
       G.add(orb);
 
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.045, 8, 24), goldMat);
+      const halo = new THREE.Mesh(haloGeo, goldMat);
       halo.position.set(mx, TABLE_TOP_Y + 4.34, -8.5);
       halo.rotation.set(Math.PI / 3, mx < 0 ? 0.45 : -0.45, 0);
       G.add(halo);

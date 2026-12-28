@@ -1,10 +1,9 @@
 // Escenario: Sala Acogedora (mesa de roble y sofás).
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, finish } from './_shared.js';
 
 function oak_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   g.fillStyle = '#c48f5a';
   g.fillRect(0, 0, 1024, 1024);
   for (let i = 0; i < 140; i++) {
@@ -50,7 +49,7 @@ export default {
     w.accent.intensity = 0.85;
 
     const tTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.6, 6.45, 0.44, 48),
+      new THREE.CylinderGeometry(6.6, 6.45, 0.44, 36),
       [
         new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.72 }),
         new THREE.MeshStandardMaterial({ map: oak_tex(), roughness: 0.52 }),
@@ -61,8 +60,9 @@ export default {
     G.add(tTop);
 
     const legMat = new THREE.MeshStandardMaterial({ color: 0x4e311c, roughness: 0.78 });
+    const legGeo = new THREE.CylinderGeometry(0.28, 0.22, 4.2, 8);
     for (const p of [[-3.8, -3.2], [3.8, -3.2], [-3.8, 3.2], [3.8, 3.2]]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 4.2, 12), legMat);
+      const leg = new THREE.Mesh(legGeo, legMat);
       leg.position.set(p[0], TABLE_TOP_Y - 2.32, p[1]);
       G.add(leg);
     }
@@ -113,13 +113,13 @@ export default {
     G.add(winGlass);
 
     const pot = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.65, 0.48, 1.1, 14),
+      new THREE.CylinderGeometry(0.65, 0.48, 1.1, 10),
       new THREE.MeshStandardMaterial({ color: 0xc26d4f }),
     );
     pot.position.set(6.8, TABLE_TOP_Y - 3.85, -7.4);
     G.add(pot);
     const leafy = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 14, 12),
+      new THREE.SphereGeometry(1.15, 10, 8),
       new THREE.MeshStandardMaterial({ color: 0x3b8c4e }),
     );
     leafy.position.set(6.8, TABLE_TOP_Y - 2.35, -7.4);

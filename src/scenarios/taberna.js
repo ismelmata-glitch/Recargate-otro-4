@@ -1,10 +1,9 @@
 // Escenario: Taberna Medieval.
 import * as THREE from '../../vendor/three.module.js';
-import { TABLE_TOP_Y, lienzo, finish } from './_shared.js';
+import { TABLE_TOP_Y, scaled_canvas, finish } from './_shared.js';
 
 function tavern_tex() {
-  const c = lienzo(1024, 1024);
-  const g = c.getContext('2d');
+  const { canvas: c, ctx: g } = scaled_canvas(1024, 1024, 0.5);
   g.fillStyle = '#5c3418';
   g.fillRect(0, 0, 1024, 1024);
   for (let i = 0; i < 180; i++) {
@@ -53,7 +52,7 @@ export default {
     w.accent.intensity = 1.3;
 
     const tavTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.55, 6.45, 0.44, 48),
+      new THREE.CylinderGeometry(6.55, 6.45, 0.44, 36),
       [
         new THREE.MeshStandardMaterial({ color: 0x3b1d0c, roughness: 0.82 }),
         new THREE.MeshStandardMaterial({ map: tavern_tex(), roughness: 0.72 }),
@@ -68,17 +67,15 @@ export default {
     );
     tavWall.position.set(0, 3.0, -9.8);
     G.add(tavWall);
+    const candleGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.62, 10);
+    const candleMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7 });
+    const flameGeo = new THREE.ConeGeometry(0.1, 0.26, 6);
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
     for (const p of [[-4.4, -3.5], [4.4, -3.5]]) {
-      const candle = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.16, 0.62, 12),
-        new THREE.MeshStandardMaterial({ color: 0xfef3c7 }),
-      );
+      const candle = new THREE.Mesh(candleGeo, candleMat);
       candle.position.set(p[0], TABLE_TOP_Y + 0.31, p[1]);
       G.add(candle);
-      const flame = new THREE.Mesh(
-        new THREE.ConeGeometry(0.1, 0.26, 8),
-        new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
-      );
+      const flame = new THREE.Mesh(flameGeo, flameMat);
       flame.position.set(p[0], TABLE_TOP_Y + 0.72, p[1]);
       G.add(flame);
     }
