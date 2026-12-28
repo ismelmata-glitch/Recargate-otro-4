@@ -33,6 +33,9 @@ class Game {
     this.card_style = DEFAULT_CARD_STYLE;
     this.seat_choice = 0;     // sillas elegidas por el anfitrion (0 = automatico)
     this.intent_lock_until = 0; // evita doble envio rapido en modo online
+    this.show_fps = false;
+    this.fps_frames = 0;
+    this.fps_last = performance.now();
     this.last_t = performance.now();
 
     this.hud = new Hud(this.world, {
@@ -88,6 +91,9 @@ class Game {
     let turnColor = 'gold';
     try { turnColor = localStorage.getItem('uno3d_turn_color') || 'gold'; } catch (err) {}
     this.set_turn_color(turnColor, false);
+    let savedFps = false;
+    try { savedFps = localStorage.getItem('uno3d_show_fps') === '1'; } catch (err) {}
+    this.set_show_fps(savedFps, false);
     this.world_filter = 'all';
     this.card_style_filter = 'all';
     this.drop_visible = false;
@@ -845,12 +851,31 @@ class Game {
       this.world.set_parallax_strength(pct / 100);
       $('set-parallax-val').textContent = `${pct}%`;
     });
+    $('set-fps')?.addEventListener('change', (e) => this.set_show_fps(e.target.checked, true));
     for (const b of document.querySelectorAll('#set-orient button')) {
       b.addEventListener('click', () => this.set_orientation(b.dataset.orient || 'auto'));
     }
     for (const b of document.querySelectorAll('#set-turn-colors button')) {
       b.addEventListener('click', () => this.set_turn_color(b.dataset.color || 'gold', true));
     }
+  }
+
+  set_show_fps(on, save = false) {
+    this.show_fps = !!on;
+    this.fps_frames = 0;
+    this.fps_last = performance.now();
+    if (save) {
+      this.audio.click();
+      try { localStorage.setItem('uno3d_show_fps', this.show_fps ? '1' : '0'); } catch (e) {}
+    }
+    const chk = $('set-fps');
+    if (chk) chk.checked = this.show_fps;
+    const badge = $('fps-counter');
+    if (badge) {
+      badge.classList.toggle('hidden', !this.show_fps);
+      if (this.show_fps) badge.textContent = '-- FPS';
+    }
+    document.body.classList.toggle('show-fps', this.show_fps);
   }
 
   set_turn_color(colorKey, save = false) {
@@ -1535,6 +1560,17 @@ class Game {
     if (this.world.camera_moved) {
       this.world.camera_moved = false;
       if (this.session) this.hud.layout_avatars();
+    }
+    if (this.show_fps) {
+      this.fps_frames++;
+      const elapsed = now - this.fps_last;
+      if (elapsed >= 400) {
+        const fps = Math.round((this.fps_frames * 1000) / elapsed);
+        const badge = $('fps-counter');
+        if (badge) badge.textContent = `${fps} FPS`;
+        this.fps_frames = 0;
+        this.fps_last = now;
+      }
     }
     requestAnimationFrame(() => this.loop());
   }
