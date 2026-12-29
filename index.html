@@ -23,7 +23,6 @@
 
 <!-- ======================= HUD de partida ======================= -->
 <div id="hud" class="layer hidden">
-  <div id="turn-glow" class="turn-glow hidden" aria-hidden="true"></div>
   <div id="toast" class="toast-pill"></div>
   <div id="uno-burst" class="uno-burst">¡UNO!</div>
   <div id="banner" class="banner hidden"></div>
@@ -152,21 +151,9 @@
     </div>
     <div class="set-block fps-block">
       <label class="set-check" style="margin-bottom:0">
-        <span>Contador de FPS</span>
+        <span>Contador de FPS en pantalla</span>
         <input id="set-fps" type="checkbox">
       </label>
-    </div>
-    <div class="set-block" style="background:#fef9c3;border-color:#fde047">
-      <div class="set-label-row" style="color:#713f12">
-        <span>Color de iluminación de turno</span>
-        <span id="set-turn-color-name">Dorado Clásico</span>
-      </div>
-      <div class="orient-seg" id="set-turn-colors">
-        <button type="button" data-color="gold" class="on" style="background:#f59e0b;color:#fff;border-color:#d97706">Dorado</button>
-        <button type="button" data-color="cyan" style="background:#0284c7;color:#fff;border-color:#0369a1">Cian</button>
-        <button type="button" data-color="emerald" style="background:#059669;color:#fff;border-color:#047857">Esmeralda</button>
-        <button type="button" data-color="magenta" style="background:#db2777;color:#fff;border-color:#be185d">Rosa</button>
-      </div>
     </div>
     <div class="set-block sky-block">
       <div class="set-label-row">

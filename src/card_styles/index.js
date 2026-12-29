@@ -7,7 +7,7 @@
 //
 // La cache guarda solo las texturas del estilo activo y las libera de GPU al
 // cambiar de estilo, manteniendo intacta la optimizacion en moviles.
-import { CardColor } from '../card_data.js';
+import { CardColor, CardType, CardData } from '../card_data.js';
 import {
   DEFAULT_CARD_COLORS,
   DEFAULT_COLOR_NAMES,
@@ -177,6 +177,35 @@ export function highlight_texture() {
   const t = finish_card_texture(c);
   cache.set(key, t);
   return t;
+}
+
+/**
+ * Pre-genera todas las texturas de caras y dorso para evitar micro-tirones durante el juego.
+ * Mantiene la máxima resolución y calidad visual cargándolas de antemano.
+ */
+export function prewarm_card_textures() {
+  back_texture();
+  highlight_texture();
+  const colors = [CardColor.RED, CardColor.BLUE, CardColor.GREEN, CardColor.YELLOW];
+  for (const col of colors) {
+    for (let v = 0; v <= 9; v++) {
+      front_texture(new CardData(col, CardType.NUMBER, v, 'pre'));
+    }
+    for (const t of [CardType.SKIP, CardType.REVERSE, CardType.DRAW_TWO, CardType.DISCARD_ALL, CardType.SKIP_EVERYONE]) {
+      front_texture(new CardData(col, t, -1, 'pre'));
+    }
+  }
+  const wilds = [
+    CardType.WILD,
+    CardType.WILD_DRAW_FOUR,
+    CardType.WILD_DRAW_SIX,
+    CardType.WILD_DRAW_TEN,
+    CardType.WILD_REVERSE_DRAW_FOUR,
+    CardType.WILD_COLOR_ROULETTE,
+  ];
+  for (const t of wilds) {
+    front_texture(new CardData(CardColor.WILD, t, -1, 'pre'));
+  }
 }
 
 export { HL_PAD, HL_TEX_W, HL_TEX_H };

@@ -93,9 +93,6 @@ class Game {
     this.local_card_style = get_card_style(estilo).id;
     this.card_style = this.local_card_style;
     this.world.set_card_style(this.card_style);
-    let turnColor = 'gold';
-    try { turnColor = localStorage.getItem('uno3d_turn_color') || 'gold'; } catch (err) {}
-    this.set_turn_color(turnColor, false);
     let savedFps = false;
     try { savedFps = localStorage.getItem('uno3d_show_fps') === '1'; } catch (err) {}
     this.set_show_fps(savedFps, false);
@@ -796,6 +793,9 @@ class Game {
       -(((e.clientY - r.top) / r.height) * 2 - 1),
     );
     if (!this.session || this.draining) return;
+    const now = performance.now();
+    if (now - (this._last_pointer_ray || 0) < 16) return;
+    this._last_pointer_ray = now;
     if (this.world.update_hover()) this.audio.click();
     const sobre = this.world.hovered || this.world.deck_hit();
     this.world.canvas.style.cursor = sobre ? 'pointer' : '';
@@ -1042,9 +1042,6 @@ class Game {
     for (const b of document.querySelectorAll('#set-orient button')) {
       b.addEventListener('click', () => this.set_orientation(b.dataset.orient || 'auto'));
     }
-    for (const b of document.querySelectorAll('#set-turn-colors button')) {
-      b.addEventListener('click', () => this.set_turn_color(b.dataset.color || 'gold', true));
-    }
   }
 
   set_camera_distance(pct, save = false) {
@@ -1078,28 +1075,6 @@ class Game {
       if (this.show_fps) badge.textContent = '-- FPS';
     }
     document.body.classList.toggle('show-fps', this.show_fps);
-  }
-
-  set_turn_color(colorKey, save = false) {
-    if (!['gold', 'cyan', 'emerald', 'magenta'].includes(colorKey)) colorKey = 'gold';
-    if (save) {
-      this.audio.click();
-      try { localStorage.setItem('uno3d_turn_color', colorKey); } catch (e) {}
-    }
-    const colorMap = {
-      gold: { bg: 'rgba(250,204,21,.24)', shadow: 'rgba(250,204,21,.22)', name: 'Dorado Clásico' },
-      cyan: { bg: 'rgba(56,189,248,.26)', shadow: 'rgba(56,189,248,.24)', name: 'Cian Brillante' },
-      emerald: { bg: 'rgba(74,222,128,.26)', shadow: 'rgba(74,222,128,.24)', name: 'Esmeralda Viva' },
-      magenta: { bg: 'rgba(244,114,182,.26)', shadow: 'rgba(244,114,182,.24)', name: 'Rosa Neón' },
-    };
-    const c = colorMap[colorKey] || colorMap.gold;
-    document.documentElement.style.setProperty('--turn-glow-bg', c.bg);
-    document.documentElement.style.setProperty('--turn-glow-shadow', c.shadow);
-    const nameEl = $('set-turn-color-name');
-    if (nameEl) nameEl.textContent = c.name;
-    for (const b of document.querySelectorAll('#set-turn-colors button')) {
-      b.classList.toggle('on', b.dataset.color === colorKey);
-    }
   }
 
   render_orientation(note = '') {
@@ -1735,9 +1710,7 @@ class Game {
     if (forced_stack) this.hud.set_banner(`¡ACUMULACIÓN +${st.pending_draw}! DEBES JUGAR TU CARTA`, my_action_turn);
     else if (st.pending_draw > 0) this.hud.set_banner(`¡ACUMULACIÓN +${st.pending_draw}!`, my_action_turn);
     else if (!is_my_afk && st.phase === Phase.CHOOSING_COLOR && chooser === this.me) this.hud.set_banner('ELIGE UN COLOR', my_action_turn);
-    else if (my_turn) this.hud.set_banner('¡TU TURNO!', my_action_turn);
     else if (swap_pick) this.hud.set_banner('ELIGE UN RIVAL', my_action_turn);
-    else if (st.phase === Phase.PLAYING || st.phase === Phase.CHOOSING_COLOR) this.hud.set_banner(`TURNO DE ${s.names[st.current].toUpperCase()}`, false);
     else this.hud.set_banner(null, false);
 
     this.hud.set_my_turn_cue(my_action_turn);
@@ -1852,7 +1825,10 @@ class Game {
     if (this.session && !this.draining) {
       const ev = this.session.tick(dt);
       if (ev.length) this.enqueue(ev);
-      else this.tick_hud();
+      else if (now - (this._last_hud_tick || 0) >= 100) {
+        this._last_hud_tick = now;
+        this.tick_hud();
+      }
     }
     this.world.render(dt);
     // Red de seguridad para el aviso de soltar: si por lo que sea no queda

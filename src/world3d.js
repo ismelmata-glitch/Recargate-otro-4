@@ -11,6 +11,7 @@ import {
   front_texture, back_texture, FACE_HEX,
   set_card_style as apply_card_style, get_card_style,
   active_highlight, highlight_texture, HL_TEX_W, HL_TEX_H,
+  prewarm_card_textures,
 } from './card_styles/index.js';
 import {
   SCENARIOS, DEFAULT_SCENARIO, get_scenario, build_scenario,
@@ -18,8 +19,8 @@ import {
 } from './scenarios/index.js';
 import { hand_card_slot, hand_hover_pose } from './hand_layout.js';
 import {
-  SEAT_LAYOUTS, SLOT, SEAT_HEX, PAD_RADIUS, PAD_THICKNESS,
-  default_opp_scale, opp_fan_spread, seat_pad_pose, seat_fan_pose,
+  SEAT_LAYOUTS, SLOT,
+  default_opp_scale, opp_fan_spread, seat_fan_pose,
 } from './seat_layout.js';
 
 const CENTER_RING_Y = -0.14;
@@ -69,19 +70,6 @@ function ordenar_mano(cards) {
 }
 const MAX_OPP_CARDS = 6;
 
-const PAD_BASE_GEO = new THREE.CylinderGeometry(PAD_RADIUS, PAD_RADIUS + 0.06, PAD_THICKNESS, 24);
-PAD_BASE_GEO.userData.compartida = true;
-const PAD_RIM_GEO = new THREE.TorusGeometry(PAD_RADIUS + 0.015, 0.035, 8, 28);
-PAD_RIM_GEO.userData.compartida = true;
-const PAD_SHADOW_GEO = new THREE.CircleGeometry(PAD_RADIUS + 0.16, 24);
-PAD_SHADOW_GEO.userData.compartida = true;
-const PAD_BASE_MAT = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.72, metalness: 0.15 });
-PAD_BASE_MAT.userData.compartida = true;
-const PAD_SHADOW_MAT = new THREE.MeshBasicMaterial({
-  color: 0x020617, transparent: true, opacity: 0.34, depthWrite: false,
-});
-PAD_SHADOW_MAT.userData.compartida = true;
-
 // --------------------------------------------------------------- tweens
 const Easing = {
   outQuad: (t) => 1 - (1 - t) * (1 - t),
@@ -112,7 +100,7 @@ function rounded_shape(width, height, radius) {
 /** La cara lleva UV normalizada a mano: ShapeGeometry la deja en coordenadas
  *  del mundo y la textura saldria recortada. */
 function face_geo(shape, width, height) {
-  const geo = new THREE.ShapeGeometry(shape, 12);
+  const geo = new THREE.ShapeGeometry(shape, 6);
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
   for (let i = 0; i < pos.count; i++) {
@@ -123,7 +111,7 @@ function face_geo(shape, width, height) {
 }
 
 const CORE_SHAPE = rounded_shape(CARD_W, CARD_H, CARD_R);
-const CORE_GEO = new THREE.ExtrudeGeometry(CORE_SHAPE, { depth: CORE_DEPTH, bevelEnabled: false, curveSegments: 12 });
+const CORE_GEO = new THREE.ExtrudeGeometry(CORE_SHAPE, { depth: CORE_DEPTH, bevelEnabled: false, curveSegments: 6 });
 CORE_GEO.translate(0, 0, -CORE_DEPTH / 2);
 const FACE_W = CARD_W - 0.012;
 const FACE_H = CARD_H - 0.012;
@@ -140,6 +128,7 @@ const _rightX = new THREE.Vector3(1, 0, 0);
 const _qSurf = new THREE.Quaternion();
 const _qYaw = new THREE.Quaternion();
 const _qTilt = new THREE.Quaternion();
+const _white = new THREE.Color(0xffffff);
 
 const BACK_MAT = new THREE.MeshBasicMaterial({ map: back_texture(), side: THREE.FrontSide });
 BACK_MAT.userData.compartida = true;
@@ -354,7 +343,7 @@ function get_cloud_mat(color) {
   const key = color || 0xffffff;
   let mat = CLOUD_MATS.get(key);
   if (!mat) {
-    mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.95, flatShading: true });
+    mat = new THREE.MeshLambertMaterial({ color: key, flatShading: true });
     mat.userData.compartida = true;
     CLOUD_MATS.set(key, mat);
   }
@@ -404,9 +393,14 @@ export class World3D {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
-    const isSoftwareGl = detect_software_gl();
-    this.renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.isSoftwareGl = detect_software_gl();
+    const isCoarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      stencil: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isCoarse ? 1.25 : 1.0));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = false;
     container.appendChild(this.renderer.domElement);
@@ -430,6 +424,8 @@ export class World3D {
 
     this.tweens = [];
     this.bursts = [];
+    this._burst_pool = [];
+    this._fly_pool = [];
     this.flying = 0;
     this.animated = [];
     this.particles = null;
@@ -444,6 +440,7 @@ export class World3D {
     this.me = 0;
     this.hand_cards = [];
     this.hand_meshes = [];
+    this._hand_fronts = [];
     this.my_turn = false;
     this.hovered = null;
     this.hover_enabled = false;
@@ -456,6 +453,8 @@ export class World3D {
     this._hands();
     this.resize();
     this.set_scenario(DEFAULT_SCENARIO);
+    prewarm_card_textures();
+    if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
   }
 
   // ------------------------------------------------------------------ montaje
@@ -477,19 +476,19 @@ export class World3D {
     // planeta queda exactamente donde se apoyan las cartas.
     this.planet_center = new THREE.Vector3(0, TABLE_TOP_Y - PLANET_R, 0);
     this.planet_mat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.02 });
-    this.dome = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R, 40, 28), this.planet_mat);
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R, 32, 20), this.planet_mat);
     this.dome.position.copy(this.planet_center);
     this.scene.add(this.dome);
 
     this.halo_mat = new THREE.MeshBasicMaterial({
       color: 0x7dd3fc, transparent: true, opacity: 0.16, side: THREE.BackSide, depthWrite: false,
     });
-    this.halo = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R + 0.48, 28, 20), this.halo_mat);
+    this.halo = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R + 0.48, 22, 16), this.halo_mat);
     this.halo.position.copy(this.planet_center);
     this.scene.add(this.halo);
 
     this.ring = new THREE.Mesh(
-      new THREE.RingGeometry(PLANET_R + 1.4, PLANET_R + 3.2, 48),
+      new THREE.RingGeometry(PLANET_R + 1.4, PLANET_R + 3.2, 36),
       new THREE.MeshBasicMaterial({
         color: 0x22d3ee, transparent: true, opacity: 0.36, side: THREE.DoubleSide,
         depthWrite: false, blending: THREE.AdditiveBlending,
@@ -504,7 +503,7 @@ export class World3D {
       transparent: true, opacity: 0.85, depthWrite: false,
       blending: THREE.AdditiveBlending, color: 0xfff8b5, map: beams_canvas(),
     });
-    this.beams = new THREE.Mesh(new THREE.PlaneGeometry(42, 42), this.beams_mat);
+    this.beams = new THREE.Mesh(new THREE.PlaneGeometry(36, 36), this.beams_mat);
     this.beams.position.set(0, 3.2, -14);
     this.scene.add(this.beams);
 
@@ -542,10 +541,12 @@ export class World3D {
           pts.push(new THREE.Vector3(Math.cos(a) * RING_RADIUS, 0, Math.sin(a) * RING_RADIUS));
         }
         const tube = new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.14, 8, false),
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.14, 6, false),
           this.arrow_mat,
         );
         tube.renderOrder = 95;
+        tube.updateMatrix();
+        tube.matrixAutoUpdate = false;
         grp.add(tube);
         const ea = sa + dir * Math.PI * 0.72;
         const head = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.64, 8), this.arrow_mat);
@@ -553,8 +554,10 @@ export class World3D {
         // La punta del cono apunta a +Y; se alinea exactamente con la tangente
         // del arco para que ambas flechas senalen siempre el sentido de giro.
         const tangent = new THREE.Vector3(-Math.sin(ea) * dir, 0, Math.cos(ea) * dir).normalize();
-        head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent);
+        head.quaternion.setFromUnitVectors(_upY, tangent);
         head.renderOrder = 95;
+        head.updateMatrix();
+        head.matrixAutoUpdate = false;
         grp.add(head);
       }
       return grp;
@@ -632,6 +635,8 @@ export class World3D {
     baseRing.rotation.x = -Math.PI / 2;
     baseRing.position.y = 0.04;
     baseRing.renderOrder = 178;
+    baseRing.updateMatrix();
+    baseRing.matrixAutoUpdate = false;
     this.skip.add(baseRing);
 
     // 2. Haz conico translucido con lineas de escaneo y brillo Fresnel.
@@ -679,21 +684,23 @@ export class World3D {
       side: THREE.DoubleSide,
     });
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.16, 0.74, SKIP_HEIGHT, 44, 1, true),
+      new THREE.CylinderGeometry(1.16, 0.74, SKIP_HEIGHT, 28, 1, true),
       this.holo_beam_mat,
     );
     beam.position.y = SKIP_HEIGHT / 2;
     beam.renderOrder = 180;
+    beam.updateMatrix();
+    beam.matrixAutoUpdate = false;
     this.skip.add(beam);
 
     // 3. Anillo laser fino que sube y baja escaneando el haz.
     this.holo_ring_mat = new THREE.MeshBasicMaterial({
-      color: this.holo_color.clone().lerp(new THREE.Color(0xffffff), 0.35),
+      color: this.holo_color.clone().lerp(_white, 0.35),
       transparent: true,
       opacity: 0.78,
       depthWrite: false,
     });
-    this.holo_scan_ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.024, 8, 48), this.holo_ring_mat);
+    this.holo_scan_ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.024, 6, 32), this.holo_ring_mat);
     this.holo_scan_ring.rotation.x = Math.PI / 2;
     this.holo_scan_ring.position.y = 0.6;
     this.holo_scan_ring.renderOrder = 182;
@@ -751,6 +758,8 @@ export class World3D {
 
     this.holo_front = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 1.48), this.holo_sym_mat);
     this.holo_front.renderOrder = 186;
+    this.holo_front.updateMatrix();
+    this.holo_front.matrixAutoUpdate = false;
     this.holo_head.add(this.holo_front);
     this.skip.add(this.holo_head);
 
@@ -795,7 +804,7 @@ export class World3D {
   _deck() {
     this.deck_group = new THREE.Group();
     const DEPTH = 0.38;
-    const block_geo = new THREE.ExtrudeGeometry(CORE_SHAPE, { depth: DEPTH, bevelEnabled: false, curveSegments: 10 });
+    const block_geo = new THREE.ExtrudeGeometry(CORE_SHAPE, { depth: DEPTH, bevelEnabled: false, curveSegments: 6 });
     block_geo.translate(0, 0, -DEPTH / 2);
     const block = new THREE.Mesh(block_geo, new THREE.MeshBasicMaterial({
       map: stripe_canvas(), color: 0xffffff,
@@ -803,6 +812,8 @@ export class World3D {
     }));
     block.rotation.x = Math.PI / 2;
     block.renderOrder = 100;
+    block.updateMatrix();
+    block.matrixAutoUpdate = false;
     this.deck_group.add(block);
     this.deck_block = block;
 
@@ -810,6 +821,8 @@ export class World3D {
     top.rotation.x = -Math.PI / 2;
     top.position.y = DEPTH / 2 + 0.008;
     top.renderOrder = 105;
+    top.updateMatrix();
+    top.matrixAutoUpdate = false;
     this.deck_group.add(top);
     this.deck_top = top;
 
@@ -820,11 +833,14 @@ export class World3D {
       new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }),
     );
     hit.position.y = 0.12;
+    hit.updateMatrix();
+    hit.matrixAutoUpdate = false;
     this.deck_group.add(hit);
+    this.deck_hit_box = hit;
 
     this.diamond = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.42, 0),
-      new THREE.MeshStandardMaterial({ color: 0xffd926, emissive: 0xaa6600, emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.18 }),
+      new THREE.MeshPhongMaterial({ color: 0xffd926, emissive: 0xaa6600, emissiveIntensity: 0.4, specular: 0xfff3b0, shininess: 85 }),
     );
     this.diamond.scale.set(0.55, 0.82, 0.55);
     this.diamond.position.set(0, 0.88, 0);
@@ -837,31 +853,7 @@ export class World3D {
   }
 
   _hands() {
-    this.seat_pads = [null, ...Array.from({ length: 5 }, (_, idx) => {
-      const p = idx + 1;
-      const pad = new THREE.Group();
-      const shadow = new THREE.Mesh(PAD_SHADOW_GEO, PAD_SHADOW_MAT);
-      shadow.rotation.x = -Math.PI / 2;
-      shadow.position.y = -PAD_THICKNESS * 0.34;
-      shadow.renderOrder = 60;
-      const base = new THREE.Mesh(PAD_BASE_GEO, PAD_BASE_MAT);
-      base.renderOrder = 62;
-      const rimMat = new THREE.MeshStandardMaterial({
-        color: SEAT_HEX[p] || 0x38bdf8,
-        emissive: SEAT_HEX[p] || 0x38bdf8,
-        emissiveIntensity: 0.28,
-        roughness: 0.35,
-        metalness: 0.2,
-      });
-      const rim = new THREE.Mesh(PAD_RIM_GEO, rimMat);
-      rim.rotation.x = Math.PI / 2;
-      rim.position.y = PAD_THICKNESS * 0.42;
-      rim.renderOrder = 64;
-      pad.add(shadow, base, rim);
-      pad.userData = { rimMat, baseColor: SEAT_HEX[p] || 0x38bdf8, turn: false, elim: false, partner: false };
-      this.scene.add(pad);
-      return pad;
-    })];
+    this.seat_pads = null;
     this.fans = [null, ...Array.from({ length: 5 }, () => new THREE.Group())];
     for (let i = 1; i <= 5; i++) this.scene.add(this.fans[i]);
     this.hand = new THREE.Group();
@@ -876,22 +868,31 @@ export class World3D {
   _card(card, with_highlight = false) {
     const g = new THREE.Group();
     const core = new THREE.Mesh(CORE_GEO, CORE_MAT);
+    core.updateMatrix();
+    core.matrixAutoUpdate = false;
     g.add(core);
     const front = new THREE.Mesh(FACE_GEO, get_front_mat(card));
     front.position.z = FACE_Z;
+    front.updateMatrix();
+    front.matrixAutoUpdate = false;
     g.add(front);
     const back = new THREE.Mesh(FACE_GEO, BACK_MAT);
     back.position.z = -FACE_Z;
     back.rotation.set(0, Math.PI, 0);
+    back.updateMatrix();
+    back.matrixAutoUpdate = false;
     g.add(back);
     let hl = null;
     if (with_highlight) {
       hl = new THREE.Mesh(HL_GEO, HL_PULSE_MAT);
       hl.position.z = FACE_Z + 0.0018;
       hl.visible = false;
+      hl.updateMatrix();
+      hl.matrixAutoUpdate = false;
       g.add(hl);
     }
     g.userData = { card, core, front, back, hl };
+    front.userData.cardGroup = g;
     return g;
   }
 
@@ -949,13 +950,22 @@ export class World3D {
       particles: (...a) => this._particles(...a),
     };
     build_scenario(meta.id, w);
+    this.accent.visible = this.accent.intensity > 0;
+    this.beams.visible = planet && this.beams_mat.opacity > 0.01;
     if (planet) this.planet_mat.needsUpdate = true;
+    const animatedSet = new Set(this.animated);
+    this.group.traverse((obj) => {
+      if (obj === this.group) return;
+      obj.updateMatrix();
+      if (!animatedSet.has(obj)) obj.matrixAutoUpdate = false;
+    });
     this._layout_fans();
 
     // Entrada: el mundo crece un pelin hasta su tamano.
     this._kill(this.group);
     this.group.scale.setScalar(0.92);
     this._tween(this.group, this.group.scale, { x: 1, y: 1, z: 1 }, 0.32, Easing.outBack);
+    if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
     return meta;
   }
 
@@ -966,6 +976,7 @@ export class World3D {
     this.card_style = style.id;
     this.highlight_cfg = active_highlight();
 
+    prewarm_card_textures();
     const bt = back_texture();
     if (BACK_MAT.map !== bt) { BACK_MAT.map = bt; BACK_MAT.needsUpdate = true; }
     const ht = highlight_texture();
@@ -1016,10 +1027,13 @@ export class World3D {
       const puff = new THREE.Mesh(CLOUD_PUFF_GEO, mat);
       puff.position.set(dx, dy, dz);
       puff.scale.setScalar(r);
+      puff.updateMatrix();
+      puff.matrixAutoUpdate = false;
       cloud.add(puff);
     }
     cloud.position.set(x, y, z);
     cloud.scale.setScalar(s || 1);
+    cloud.updateMatrix();
     this.group.add(cloud);
     return cloud;
   }
@@ -1056,62 +1070,12 @@ export class World3D {
           while (g.children.length) { const c = g.children[0]; dispose_deep(c); g.remove(c); }
         }
       }
-      const pad = this.seat_pads && this.seat_pads[p];
-      if (pad) {
-        pad.visible = used;
-        if (used) {
-          const hex = SEAT_HEX[slotRel.get(p)] || 0x38bdf8;
-          const ud = pad.userData;
-          ud.baseColor = hex;
-          ud.turn = false;
-          ud.elim = false;
-          ud.partner = false;
-          pad.scale.setScalar(1);
-          ud.rimMat.color.setHex(hex);
-          ud.rimMat.emissive.setHex(hex);
-          ud.rimMat.emissiveIntensity = 0.28;
-        }
-      }
     }
     this._layout_fans();
   }
 
   /** Actualiza el estado visual del lugar en la mesa/planeta (turno, companero, eliminado). */
-  set_seat_state(index, { turn = false, elim = false, partner = false } = {}) {
-    const slot = this.slot_of(index);
-    if (slot === 0 || !this.seat_pads) return;
-    const pad = this.seat_pads[slot];
-    if (!pad) return;
-    const ud = pad.userData;
-    const tVal = !!turn;
-    const eVal = !!elim;
-    const pVal = !!partner;
-    if (tVal === ud.turn && eVal === ud.elim && pVal === ud.partner) return;
-    ud.turn = tVal;
-    ud.elim = eVal;
-    ud.partner = pVal;
-    if (eVal) {
-      pad.scale.setScalar(0.88);
-      ud.rimMat.color.setHex(0x475569);
-      ud.rimMat.emissive.setHex(0x1e293b);
-      ud.rimMat.emissiveIntensity = 0.08;
-    } else if (tVal) {
-      pad.scale.setScalar(1.1);
-      ud.rimMat.color.setHex(0xfde047);
-      ud.rimMat.emissive.setHex(0xf59e0b);
-      ud.rimMat.emissiveIntensity = 0.85;
-    } else if (pVal) {
-      pad.scale.setScalar(1.03);
-      ud.rimMat.color.setHex(0x38bdf8);
-      ud.rimMat.emissive.setHex(0x0284c7);
-      ud.rimMat.emissiveIntensity = 0.55;
-    } else {
-      pad.scale.setScalar(1);
-      ud.rimMat.color.setHex(ud.baseColor);
-      ud.rimMat.emissive.setHex(ud.baseColor);
-      ud.rimMat.emissiveIntensity = 0.28;
-    }
-  }
+  set_seat_state() {}
 
   /** Qué ranura visual (arriba, izquierda, derecha, diagonales) ocupa un jugador. */
   slot_of(index) {
@@ -1120,11 +1084,10 @@ export class World3D {
     return SLOT[this.seats[rel]];
   }
 
-  /** Coloca una ranura (posavasos y abanico) apoyada sobre la mesa o el planeta. */
+  /** Coloca una ranura (abanico) apoyada sobre la mesa o el planeta. */
   _place_slot(p) {
     const g = this.fans[p];
-    const pad = this.seat_pads && this.seat_pads[p];
-    if (!g && !pad) return;
+    if (!g) return;
     const table = !get_scenario(this.scenario).cat.startsWith('planet');
     const spread = this.spread === undefined ? 1 : this.spread;
     const playerCount = this.seats.length;
@@ -1143,12 +1106,6 @@ export class World3D {
       faceUp,
     };
 
-    if (pad) {
-      const pp = seat_pad_pose(p, opts);
-      pad.position.set(pp.x, pp.y, pp.z);
-      _v3.set(pp.nx, pp.ny, pp.nz);
-      pad.quaternion.setFromUnitVectors(_upY, _v3);
-    }
     if (g) {
       const fp = seat_fan_pose(p, opts);
       g.position.set(fp.x, fp.y, fp.z);
@@ -1318,7 +1275,11 @@ export class World3D {
     const h = 0.38 * k;
     this.deck_block.scale.z = k;
     this.deck_block.position.y = -0.19 + h / 2;
-    if (this.deck_top) this.deck_top.position.y = -0.19 + h + 0.008;
+    this.deck_block.updateMatrix();
+    if (this.deck_top) {
+      this.deck_top.position.y = -0.19 + h + 0.008;
+      this.deck_top.updateMatrix();
+    }
   }
 
   sync_discard(cards) {
@@ -1329,16 +1290,29 @@ export class World3D {
       return;
     }
     this.discard.userData.sig = sig;
-    while (this.discard.children.length) {
-      const c = this.discard.children[0];
+    while (this.discard.children.length < shown.length) {
+      const c = this._card(CardData.from_dict(shown[0]));
+      this.discard.add(c);
+    }
+    while (this.discard.children.length > shown.length) {
+      const c = this.discard.children[this.discard.children.length - 1];
       dispose_deep(c); this.discard.remove(c);
     }
     shown.forEach((d, i) => {
-      const c = this._card(CardData.from_dict(d));
+      const c = this.discard.children[i];
+      const cardObj = CardData.from_dict(d);
+      c.userData.card = cardObj;
+      if (c.userData.front) {
+        c.userData.front.material = get_front_mat(cardObj);
+        c.userData.front.visible = true;
+      }
+      if (c.userData.back) c.userData.back.visible = false;
       c.rotation.set(-Math.PI / 2, 0, ((i * 2654435761) % 1000 / 1000 - 0.5) * 0.5);
       c.position.set(((i * 40503) % 100 / 100 - 0.5) * 0.12, i * DISCARD_STEP_Y, ((i * 69621) % 100 / 100 - 0.5) * 0.12);
       this._order(c, 110 + i * 3);
-      this.discard.add(c);
+      c.updateMatrix();
+      c.matrixAutoUpdate = false;
+      c.visible = true;
     });
     if (this.skip.visible) this.skip.position.y = this.discard_top_y() + 0.08 + SKIP_HEIGHT / 2;
   }
@@ -1369,17 +1343,32 @@ export class World3D {
       g.userData.sig = sig;
       g.userData.faceUp = true;
       g.userData.cardScale = cardScale;
-      while (g.children.length) { const c = g.children[0]; dispose_deep(c); g.remove(c); }
       const vis = sorted.length;
+      while (g.children.length < vis) {
+        g.add(this._card(sorted[0]));
+      }
+      while (g.children.length > vis) {
+        const c = g.children[g.children.length - 1];
+        dispose_deep(c); g.remove(c);
+      }
       const fanSpread = opp_fan_spread(n, narrow, vis, true);
       for (let i = 0; i < vis; i++) {
-        const c = this._card(sorted[i]);
+        const c = g.children[i];
+        const cardObj = sorted[i];
+        c.userData.card = cardObj;
+        if (c.userData.front) {
+          c.userData.front.material = get_front_mat(cardObj);
+          c.userData.front.visible = true;
+        }
+        if (c.userData.back) c.userData.back.visible = false;
+        c.visible = true;
         const t = vis === 1 ? 0 : (i / (vis - 1)) * 2 - 1;
         c.position.set(t * fanSpread, -Math.pow(t, 2) * 0.12, i * 0.03);
         c.rotation.set(0, 0, -t * 0.16);
         c.scale.setScalar(cardScale);
+        c.updateMatrix();
+        c.matrixAutoUpdate = false;
         this._order(c, 80 + slot * 18 + i * 2);
-        g.add(c);
       }
       if (!prevFace || prevScale !== cardScale) this._place_slot(slot);
       return;
@@ -1395,17 +1384,27 @@ export class World3D {
     g.userData.sig = sig;
     g.userData.faceUp = false;
     g.userData.cardScale = cardScale;
-    while (g.children.length) { const c = g.children[0]; dispose_deep(c); g.remove(c); }
     const wild = new CardData(CardColor.WILD, 6, -1, 'x');
+    while (g.children.length < vis) {
+      g.add(this._card(wild));
+    }
+    while (g.children.length > vis) {
+      const c = g.children[g.children.length - 1];
+      dispose_deep(c); g.remove(c);
+    }
     const fanSpread = opp_fan_spread(n, narrow, vis, false);
     for (let i = 0; i < vis; i++) {
-      const c = this._card(wild);
+      const c = g.children[i];
+      if (c.userData.front) c.userData.front.visible = false;
+      if (c.userData.back) c.userData.back.visible = true;
+      c.visible = true;
       const t = vis === 1 ? 0 : (i / (vis - 1)) * 2 - 1;
       c.position.set(t * fanSpread, -Math.pow(t, 2) * 0.16, i * 0.028);
       c.rotation.set(0, Math.PI, t * 0.22);
       c.scale.setScalar(cardScale);
+      c.updateMatrix();
+      c.matrixAutoUpdate = false;
       this._order(c, 80 + slot * 18 + i * 2);
-      g.add(c);
     }
     if (prevFace || prevScale !== cardScale) this._place_slot(slot);
   }
@@ -1456,6 +1455,9 @@ export class World3D {
         m.userData.hl.visible = showHl;
         m.userData.hl.material = HL_PULSE_MAT;
       }
+      m.matrixAutoUpdate = true;
+      if (m.userData.front) m.userData.front.visible = true;
+      if (m.userData.back) m.userData.back.visible = false;
       m.userData.hand_idx = i;
       m.userData.base = new THREE.Vector3(bx, restY, bz);
       m.userData.base_rz = brz;
@@ -1483,6 +1485,10 @@ export class World3D {
     for (const [id, m] of antes) {
       if (vistas.has(id)) continue;
       this._kill(m); this.hand.remove(m); dispose_deep(m);
+    }
+    this._hand_fronts.length = 0;
+    for (let i = 0; i < this.hand_meshes.length; i++) {
+      this._hand_fronts.push(this.hand_meshes[i].userData.front);
     }
     this.hovered = null;
     this.fit_hand();
@@ -1568,8 +1574,8 @@ export class World3D {
     this.holo_base_mat.uniforms.uColor.value.copy(this.holo_color);
     this.holo_beam_mat.uniforms.uColor.value.copy(this.holo_color);
     this.holo_sym_mat.uniforms.uColor.value.copy(this.holo_color);
-    this.holo_ring_mat.color.copy(this.holo_color).lerp(new THREE.Color(0xffffff), 0.35);
-    this.holo_spark_mat.color.copy(this.holo_color).lerp(new THREE.Color(0xffffff), 0.45);
+    this.holo_ring_mat.color.copy(this.holo_color).lerp(_white, 0.35);
+    this.holo_spark_mat.color.copy(this.holo_color).lerp(_white, 0.45);
     paint_holo_emblem(this.holo_canvas, holo_spec(card), hex);
     this.holo_tex.needsUpdate = true;
 
@@ -1607,17 +1613,30 @@ export class World3D {
   shake(dur = 0.2) { this.shake_timer = dur; }
 
   // ------------------------------------------------------------------ vuelos
-  /** Una carta que vuela de un sitio a otro haciendo un arco. */
+  /** Una carta que vuela de un sitio a otro haciendo un arco (reutiliza mallas del pool). */
   fly(from, to, card, face_up, on_done) {
     this.flying++;
-    const c = this._card(card);
+    let c = this._fly_pool.pop();
+    if (c) {
+      c.userData.card = card;
+      if (c.userData.front) c.userData.front.material = get_front_mat(card);
+    } else {
+      c = this._card(card);
+    }
+    c.matrixAutoUpdate = true;
+    if (c.userData.front) c.userData.front.visible = true;
+    if (c.userData.back) c.userData.back.visible = true;
     c.position.copy(from);
-    if (!face_up) c.rotation.set(0, Math.PI, 0);
+    c.rotation.set(0, face_up ? 0 : Math.PI, 0);
+    c.scale.setScalar(1);
+    c.visible = true;
     this._order(c, 600);
     this.scene.add(c);
     const peak = Math.max(from.y, to.y) + 2.8;
     const done = () => {
-      this.scene.remove(c); dispose_deep(c);
+      this.scene.remove(c);
+      if (this._fly_pool.length < 32) this._fly_pool.push(c);
+      else dispose_deep(c);
       this.flying--;
       on_done?.();
     };
@@ -1672,26 +1691,44 @@ export class World3D {
     return this.fly_async(this.deck_top_position(), to, card || new CardData(CardColor.WILD, 6, -1, 'r'), !!card);
   }
 
-  /** Chispas de colores en un punto del mundo. Duran poco y se van solas. */
+  /** Chispas de colores en un punto del mundo (con pool de geometria para evitar GC). */
   burst(color, at, count = 40) {
-    const pos = new Float32Array(count * 3);
-    const vel = [];
+    let b = null;
+    for (let i = this._burst_pool.length - 1; i >= 0; i--) {
+      if (this._burst_pool[i].count === count) {
+        b = this._burst_pool.splice(i, 1)[0];
+        break;
+      }
+    }
+    if (!b) {
+      const pos = new Float32Array(count * 3);
+      const vel = new Float32Array(count * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const mat = new THREE.PointsMaterial({
+        color: 0xffe859,
+        size: 0.22, transparent: true, opacity: 1, depthWrite: false,
+      });
+      const pts = new THREE.Points(geo, mat);
+      pts.renderOrder = 300;
+      b = { pts, pos, vel, count, t: 0 };
+    }
+    const { pts, pos, vel } = b;
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = 0.2 + Math.random() * 0.5;
-      pos[i * 3] = at.x; pos[i * 3 + 1] = at.y; pos[i * 3 + 2] = at.z;
-      vel.push(Math.cos(a) * r, 1.4 + Math.random() * 2.2, Math.sin(a) * r);
+      const idx = i * 3;
+      pos[idx] = at.x; pos[idx + 1] = at.y; pos[idx + 2] = at.z;
+      vel[idx] = Math.cos(a) * r;
+      vel[idx + 1] = 1.4 + Math.random() * 2.2;
+      vel[idx + 2] = Math.sin(a) * r;
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({
-      color: new THREE.Color(FACE_HEX[color] || '#ffe859'),
-      size: 0.22, transparent: true, opacity: 1, depthWrite: false,
-    });
-    const pts = new THREE.Points(geo, mat);
-    pts.renderOrder = 300;
+    pts.geometry.attributes.position.needsUpdate = true;
+    pts.material.color.set(FACE_HEX[color] || '#ffe859');
+    pts.material.opacity = 1;
+    b.t = 0;
     this.scene.add(pts);
-    this.bursts.push({ pts, vel, t: 0 });
+    this.bursts.push(b);
   }
 
   color_burst(color, count = 40) {
@@ -1702,18 +1739,23 @@ export class World3D {
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i];
       b.t += dt;
-      const arr = b.pts.geometry.attributes.position.array;
+      const arr = b.pos;
+      const vel = b.vel;
       for (let k = 0; k < arr.length; k += 3) {
-        arr[k] += b.vel[k] * dt;
-        arr[k + 1] += b.vel[k + 1] * dt;
-        arr[k + 2] += b.vel[k + 2] * dt;
-        b.vel[k + 1] -= 5.2 * dt;            // gravedad
+        arr[k] += vel[k] * dt;
+        arr[k + 1] += vel[k + 1] * dt;
+        arr[k + 2] += vel[k + 2] * dt;
+        vel[k + 1] -= 5.2 * dt;            // gravedad
       }
       b.pts.geometry.attributes.position.needsUpdate = true;
       b.pts.material.opacity = Math.max(0, 1 - b.t / 0.9);
       if (b.t >= 0.9) {
         this.scene.remove(b.pts);
-        dispose_deep(b.pts);
+        if (this._burst_pool.length < 8) {
+          this._burst_pool.push(b);
+        } else {
+          dispose_deep(b.pts);
+        }
         this.bursts.splice(i, 1);
       }
     }
@@ -1770,22 +1812,24 @@ export class World3D {
     this.camera_moved = true;
   }
 
-  _pick(objects) {
+  _pick(objects, recursive = true) {
     this.raycaster.setFromCamera(this.ndc, this.camera);
-    return this.raycaster.intersectObjects(objects, true);
+    return this.raycaster.intersectObjects(objects, recursive);
   }
 
   /** Qué carta de la mano está bajo el puntero, si hay alguna. */
   hand_hit() {
-    const hits = this._pick(this.hand_meshes.map((m) => m.userData.front));
+    if (!this._hand_fronts.length) return null;
+    const hits = this._pick(this._hand_fronts, false);
     if (!hits.length) return null;
-    const m = this.hand_meshes.find((x) => x.userData.front === hits[0].object);
+    const m = hits[0].object.userData.cardGroup;
     return m ? m.userData.card : null;
   }
 
   deck_hit() {
-    if (!this.deck_group.visible) return false;
-    return this._pick([this.deck_group]).length > 0;
+    if (!this.deck_group.visible || !this.deck_hit_box) return false;
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    return this.raycaster.intersectObject(this.deck_hit_box, false).length > 0;
   }
 
   // --------------------------------------------------------- arrastre
@@ -1797,10 +1841,10 @@ export class World3D {
    * inclinacion del abanico. Al soltarla vuelve a la mano del mismo modo.
    */
   grab() {
-    if (this.dragging) return null;
-    const hits = this._pick(this.hand_meshes.map((m) => m.userData.front));
+    if (this.dragging || !this._hand_fronts.length) return null;
+    const hits = this._pick(this._hand_fronts, false);
     if (!hits.length) return null;
-    const m = this.hand_meshes.find((x) => x.userData.front === hits[0].object);
+    const m = hits[0].object.userData.cardGroup;
     if (!m) return null;
     if (this.hovered) {
       const h = this.hovered;
@@ -1917,9 +1961,9 @@ export class World3D {
       if (this.hovered) this.set_hover_enabled(false);
       return false;
     }
-    const hits = this._pick(this.hand_meshes.map((m) => m.userData.front));
+    const hits = this._hand_fronts.length ? this._pick(this._hand_fronts, false) : [];
     let hit = null;
-    if (hits.length) hit = this.hand_meshes.find((x) => x.userData.front === hits[0].object) || null;
+    if (hits.length) hit = hits[0].object.userData.cardGroup || null;
     if (hit === this.hovered) return false;
     if (this.hovered) {
       const h = this.hovered;
@@ -1975,8 +2019,12 @@ export class World3D {
   // ------------------------------------------------------------------ tweens
   _tween(target, obj, props, dur, ease, done) {
     const start = {};
-    for (const k of Object.keys(props)) start[k] = obj[k];
-    this.tweens.push({ target, obj, start, props, dur: Math.max(0.001, dur || 0.2), t: 0, ease: ease || Easing.outCubic, done: done || null });
+    const keys = Object.keys(props);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      start[k] = obj[k];
+    }
+    this.tweens.push({ target, obj, start, props, keys, dur: Math.max(0.001, dur || 0.2), t: 0, ease: ease || Easing.outCubic, done: done || null });
   }
 
   _kill(target) {
@@ -1991,7 +2039,11 @@ export class World3D {
       tw.t += dt;
       const p = Math.min(1, tw.t / tw.dur);
       const e = tw.ease(p);
-      for (const k of Object.keys(tw.props)) tw.obj[k] = tw.start[k] + (tw.props[k] - tw.start[k]) * e;
+      const keys = tw.keys;
+      for (let j = 0; j < keys.length; j++) {
+        const k = keys[j];
+        tw.obj[k] = tw.start[k] + (tw.props[k] - tw.start[k]) * e;
+      }
       if (p >= 1) {
         this.tweens.splice(i, 1);
         tw.done?.();
@@ -2044,6 +2096,7 @@ export class World3D {
           const t = vis === 1 ? 0 : (i / (vis - 1)) * 2 - 1;
           c.position.x = t * fanSpread;
           c.scale.setScalar(cardScale);
+          c.updateMatrix();
         }
         this._place_slot(p);
       }
@@ -2121,23 +2174,24 @@ export class World3D {
 
     const pmode = this.particle_mode;
     if (this.particles && (pmode === 'snow' || pmode === 'ember' || pmode === 'firefly' || pmode === 'dust')
-      && (now * 0.06 | 0) !== (this._last_p_tick || 0)) {
-      this._last_p_tick = now * 0.06 | 0;
+      && now - (this._last_p_ms || 0) >= 32) {
+      const pdt = Math.min(0.1, (now - (this._last_p_ms || now - 32)) * 0.001);
+      this._last_p_ms = now;
       const arr = this.particles.geometry.attributes.position.array;
       for (let i = 0; i < arr.length; i += 3) {
         if (pmode === 'snow') {
-          arr[i + 1] -= dt * 1.6 * 2;
-          arr[i] += Math.sin(now * 0.001 + i) * dt * 0.4 * 2;
+          arr[i + 1] -= pdt * 1.6;
+          arr[i] += Math.sin(now * 0.001 + i) * pdt * 0.4;
           if (arr[i + 1] < -3) arr[i + 1] = 11;
         } else if (pmode === 'ember') {
-          arr[i + 1] += dt * 1.9 * 2;
-          arr[i] += Math.sin(now * 0.002 + i) * dt * 0.5 * 2;
+          arr[i + 1] += pdt * 1.9;
+          arr[i] += Math.sin(now * 0.002 + i) * pdt * 0.5;
           if (arr[i + 1] > 11) arr[i + 1] = -2;
         } else if (pmode === 'firefly') {
-          arr[i + 1] += Math.sin(now * 0.002 + i) * dt * 0.35 * 2;
-          arr[i] += Math.cos(now * 0.0015 + i) * dt * 0.25 * 2;
+          arr[i + 1] += Math.sin(now * 0.002 + i) * pdt * 0.35;
+          arr[i] += Math.cos(now * 0.0015 + i) * pdt * 0.25;
         } else {
-          arr[i] += dt * 0.9 * 2;
+          arr[i] += pdt * 0.9;
           if (arr[i] > 12) arr[i] = -12;
         }
       }

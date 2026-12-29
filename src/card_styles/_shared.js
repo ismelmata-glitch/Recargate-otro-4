@@ -10,7 +10,7 @@ import { CardColor, CardType } from '../card_data.js';
 export const CARD_TEX_W = 512;
 export const CARD_TEX_H = 768;
 export const CARD_TEX_SCALE = 0.625;
-export const CARD_TEX_ANISO = 4;
+export const CARD_TEX_ANISO = 2;
 
 export const CARD_FONT = '900 {px}px "Fredoka", "Inter", system-ui, sans-serif';
 

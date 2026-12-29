@@ -6,7 +6,7 @@ import * as THREE from '../../vendor/three.module.js';
 
 export const PLANET_R = 12.0;
 export const TABLE_TOP_Y = -0.22;
-const ANISO = 4;
+const ANISO = 2;
 
 const _dummy = new THREE.Object3D();
 const RIVET_GEO = new THREE.SphereGeometry(1, 8, 6);

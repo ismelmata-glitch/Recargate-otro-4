@@ -19,7 +19,6 @@ export class Hud {
     this.names = [];
 
     this.avatars_el = $('avatars');
-    this.turn_glow = $('turn-glow');
     this._was_my_turn = false;
     this._last_timer = '';
     this._last_banner = null;
@@ -97,9 +96,9 @@ export class Hud {
     for (let i = 0; i < this.pins.length; i++) {
       const p = this.pins[i];
       const s = this.world.seat_screen_position(i);
-      const rx = Math.round(s.x * 2) * 0.5;
-      const ry = Math.round(s.y * 2) * 0.5;
-      if (Math.abs(rx - p._lx) >= 0.5 || Math.abs(ry - p._ly) >= 0.5) {
+      const rx = Math.round(s.x);
+      const ry = Math.round(s.y);
+      if (Math.abs(rx - p._lx) >= 1 || Math.abs(ry - p._ly) >= 1) {
         p._lx = rx;
         p._ly = ry;
         p.pin.style.left = `${rx}px`;
@@ -190,7 +189,6 @@ export class Hud {
 
   set_my_turn_cue(on) {
     const active = !!on;
-    if (this.turn_glow && active !== this._was_my_turn) this.turn_glow.classList.toggle('hidden', !active);
     if (active && !this._was_my_turn) {
       this.burst('¡TU TURNO!');
       if (this.banner_el && !this.banner_el.classList.contains('hidden')) {
