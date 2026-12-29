@@ -1,6 +1,6 @@
 # Cartas Locas 3D 🃏🎮
 
-**Cartas Locas 3D** es un juego de cartas tridimensional de colores y números para navegador. Permite jugar de forma individual contra bots o crear salas multijugador en tiempo real con amigos mediante un servidor autoritativo con WebSockets.
+**Cartas Locas 3D** es un juego de cartas tridimensional de colores y números para navegador en pc y android. Permite jugar de forma individual contra bots o crear salas multijugador en tiempo real con amigos mediante un servidor autoritativo con WebSockets.
 
 ---
 
