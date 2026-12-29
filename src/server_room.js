@@ -100,6 +100,7 @@ export class ServerRoom {
     this.name = '';
     this.closing = false;
     this.retry = null;
+    this._resync_pending = false;
   }
 
   /** El servidor manda: aqui nunca se resuelve una jugada. */
@@ -394,6 +395,7 @@ export class ServerRoom {
     this.started = false;
     this.mirror = null;
     this.seq = 0;
+    this._resync_pending = false;
     const info = this.lobby_info();
     if (this.cb.on_return_lobby) this.cb.on_return_lobby(info);
     else this.cb.on_lobby(info);
@@ -405,6 +407,7 @@ export class ServerRoom {
     this.mirror = new MirrorSession(n, this.rules, nombres, this.me_seat);
     this.mirror.state.teams = this.teams && can_team_mode(n);
     this.seq = 0;
+    this._resync_pending = pedir_estado;
     this.cb.on_start({
       player_count: n,
       me: this.me_seat,
@@ -424,8 +427,15 @@ export class ServerRoom {
     const seq = Number(p.seq_id);
     if (!Number.isInteger(seq)) return;
     if (seq <= this.seq) return;                       // repetido
-    if (seq !== this.seq + 1) { this.send_intent('resync'); return; }
+    if (seq !== this.seq + 1) {
+      if (!this._resync_pending) {
+        this._resync_pending = true;
+        this.send_intent('resync');
+      }
+      return;
+    }
     this.seq = seq;
+    this._resync_pending = false;
     if (Array.isArray(p.wins)) this.wins = p.wins;
     if (Array.isArray(p.hand)) this.mirror.set_my_hand(p.hand);
     if (Number.isInteger(p.partner_seat) && Array.isArray(p.partner_hand)) {
@@ -461,7 +471,14 @@ export class ServerRoom {
       this.started = false;
     }
     if (!this.mirror) return;
-    this.seq = Number(p.seq_id) || 0;
+    const incomingSeq = Number(p.seq_id) || 0;
+    const incomingRound = Number(p.state?.round_number) || 0;
+    const curRound = Number(this.mirror.state?.round_number) || 0;
+    if (!this._resync_pending && incomingSeq > 0 && incomingRound === curRound && incomingSeq < this.seq) {
+      return;
+    }
+    this.seq = incomingSeq;
+    this._resync_pending = false;
     if (Array.isArray(p.hand)) this.mirror.set_my_hand(p.hand);
     if (Number.isInteger(p.partner_seat) && Array.isArray(p.partner_hand)) {
       this.mirror.set_partner_hand(p.partner_seat, p.partner_hand);

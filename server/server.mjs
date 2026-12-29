@@ -204,17 +204,30 @@ class Room {
     });
   }
 
+  broadcast_full_state() {
+    if (!this.session) return;
+    for (let i = 0; i < this.seats.length; i++) {
+      const s = this.seats[i];
+      if (s && s.connected && s.peer) this.send_full_state(i);
+    }
+  }
+
   tick(dt) {
     if (!this.session || !this.started) return;
     // Un bot juega por el asiento desconectado.
+    let botChanged = false;
     for (let i = 0; i < this.seats.length; i++) {
       const s = this.seats[i];
       if (!s) continue;
       // set_bot, y no bot_seats a pelo, para que el relevo sea inmediato
       // aunque el asiento se vacie justo en su turno.
-      if (!s.is_bot && !this.session.is_afk(i)) this.session.set_bot(i, !s.connected);
+      if (!s.is_bot && !this.session.is_afk(i)) {
+        if (this.session.set_bot(i, !s.connected)) botChanged = true;
+      }
     }
-    this.push_events(this.session.tick(dt));
+    const ev = this.session.tick(dt);
+    if (ev.length) this.push_events(ev);
+    else if (botChanged) this.broadcast_full_state();
   }
 }
 
@@ -321,7 +334,9 @@ wss.on('connection', (peer) => {
         const next = room.seats.findIndex((s) => s.connected && !s.is_bot);
         if (next >= 0) room.host = next;       // otro humano hereda el rol
       }
+      const changed = room.session ? room.session.set_bot(i, true) : false;
       room.sync_lobby();
+      if (changed) room.broadcast_full_state();
     }
   });
 });
@@ -357,10 +372,13 @@ function handle(peer, method, p) {
         s.peer = peer;
         s.connected = true;
         s.disconnect_at = 0;
+        let botChanged = false;
+        let resumed = [];
         if (room.session) {
-          room.session.set_bot(reclaim, false);
+          botChanged = room.session.set_bot(reclaim, false);
           if (room.session.is_afk(reclaim)) {
-            room.push_events(room.session.resume_human(reclaim));
+            resumed = room.session.resume_human(reclaim);
+            if (resumed.length) room.push_events(resumed);
           }
         }
         send(peer, 'rpc_room_token', { token: s.token, code: room.code, seat: reclaim });
@@ -368,6 +386,13 @@ function handle(peer, method, p) {
         if (room.session) {
           room.send_full_state(reclaim);
           room.send_private_hand(reclaim);
+          if (botChanged && !resumed.length) {
+            for (let j = 0; j < room.seats.length; j++) {
+              if (j !== reclaim && room.seats[j]?.connected && room.seats[j]?.peer) {
+                room.send_full_state(j);
+              }
+            }
+          }
         }
         return;
       }
@@ -387,9 +412,14 @@ function handle(peer, method, p) {
       room.seats[i].peer = peer;
       room.seats[i].connected = true;
       room.seats[i].disconnect_at = 0;
+      let botChanged = false;
+      let resumed = [];
       if (room.session) {
-        room.session.set_bot(i, false);
-        if (room.session.is_afk(i)) room.push_events(room.session.resume_human(i));
+        botChanged = room.session.set_bot(i, false);
+        if (room.session.is_afk(i)) {
+          resumed = room.session.resume_human(i);
+          if (resumed.length) room.push_events(resumed);
+        }
       }
       // Se le recuerda en que asiento estaba. Quien vuelve no ha pasado por el
       // vestibulo en esta conexion: sin esto, lo primero que recibe es la lista
@@ -398,6 +428,13 @@ function handle(peer, method, p) {
       room.sync_lobby();
       room.send_full_state(i);
       room.send_private_hand(i);
+      if (botChanged && !resumed.length) {
+        for (let j = 0; j < room.seats.length; j++) {
+          if (j !== i && room.seats[j]?.connected && room.seats[j]?.peer) {
+            room.send_full_state(j);
+          }
+        }
+      }
       return;
     }
     default: break;
@@ -518,6 +555,7 @@ function handle(peer, method, p) {
       const ev = room.session.next_round();
       if (!ev.length) return;
       room.started = true;
+      room.seq = 0;
       room.sync_lobby();
       room.push_events(ev);
       return;
@@ -540,19 +578,57 @@ function handle(peer, method, p) {
       }
       return;
     }
-    case 'rpc_request_jump_in': return room.push_events(room.session?.jump_in(seat, String(p.card_id)) || []);
-    case 'rpc_request_play_card': return room.push_events(room.session?.play_card(seat, String(p.card_id)) || []);
-    case 'rpc_request_draw': return room.push_events(room.session?.draw(seat) || []);
-    case 'rpc_request_pass': return room.push_events(room.session?.pass_turn(seat) || []);
-    case 'rpc_request_choose_color': return room.push_events(room.session?.choose_color(seat, p.color | 0) || []);
-    case 'rpc_request_swap_target': return room.push_events(room.session?.choose_swap_target(seat, p.target | 0) || []);
-    case 'rpc_request_challenge': return room.push_events(room.session?.resolve_challenge(seat, !!p.challenge) || []);
+    case 'rpc_request_jump_in': {
+      const ev = room.session?.jump_in(seat, String(p.card_id)) || [];
+      if (ev.length) room.push_events(ev);
+      else room.send_full_state(seat);
+      return;
+    }
+    case 'rpc_request_play_card': {
+      const ev = room.session?.play_card(seat, String(p.card_id)) || [];
+      if (ev.length) room.push_events(ev);
+      else room.send_full_state(seat);
+      return;
+    }
+    case 'rpc_request_draw': {
+      const ev = room.session?.draw(seat) || [];
+      if (ev.length) room.push_events(ev);
+      else room.send_full_state(seat);
+      return;
+    }
+    case 'rpc_request_pass': {
+      const ev = room.session?.pass_turn(seat) || [];
+      if (ev.length) room.push_events(ev);
+      else room.send_full_state(seat);
+      return;
+    }
+    case 'rpc_request_choose_color': {
+      const ev = room.session?.choose_color(seat, p.color | 0) || [];
+      if (ev.length) room.push_events(ev);
+      else room.send_full_state(seat);
+      return;
+    }
+    case 'rpc_request_swap_target': {
+      const ev = room.session?.choose_swap_target(seat, p.target | 0) || [];
+      if (ev.length) room.push_events(ev);
+      else room.send_full_state(seat);
+      return;
+    }
+    case 'rpc_request_challenge': {
+      const ev = room.session?.resolve_challenge(seat, !!p.challenge) || [];
+      if (ev.length) room.push_events(ev);
+      else room.send_full_state(seat);
+      return;
+    }
     case 'rpc_request_call_uno': return room.push_events(room.session?.call_uno(seat) || []);
     case 'rpc_request_catch_uno': return room.push_events(room.session?.catch_uno(seat, p.target | 0) || []);
     case 'rpc_request_resume_play': {
       const s = room.seats[seat];
       if (!s || s.is_bot || !s.connected) return;
-      return room.push_events(room.session?.resume_human(seat) || []);
+      const ev = room.session?.resume_human(seat) || [];
+      if (ev.length) room.push_events(ev);
+      else room.send_full_state(seat);
+      return;
     }
     case 'rpc_request_full_state': return room.send_full_state(seat);
     case 'rpc_request_leave': {
@@ -567,7 +643,9 @@ function handle(peer, method, p) {
         const next = room.seats.findIndex((s) => s && s.connected && !s.is_bot);
         if (next >= 0) room.host = next;
       }
+      const changed = room.session ? room.session.set_bot(seat, true) : false;
       room.sync_lobby();
+      if (changed) room.broadcast_full_state();
       return;
     }
     default: return error(peer, 'unknown', `Metodo desconocido: ${method}`);

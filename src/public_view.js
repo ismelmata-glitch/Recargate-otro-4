@@ -166,7 +166,7 @@ export class MirrorSession {
       for (let i = 0; i < n; i++) {
         if (i === this.me) continue;
         const want = Math.max(0, Number(p.counts[i]) || 0);
-        if (i === this.partner_seat && this._partner_synced && (want === st.hands[i].length || want > 0)) continue;
+        if (i === this.partner_seat && this._partner_synced && want === st.hands[i].length) continue;
         st.hands[i] = Array.from({ length: want }, (_, k) => hidden_card(`${i}_${k}`));
       }
     }

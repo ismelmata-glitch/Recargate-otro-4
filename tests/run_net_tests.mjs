@@ -466,6 +466,60 @@ await test('relevo AFK con todos los bots jugando permite volver con resume_play
   eq(host.session.state.hands[1].length, antes + 1, 'el humano vuelve a poder jugar al tomar control');
 });
 
+await test('rafaga rapida de broadcasts con todos en bot no desincroniza espejo ni on_state', async () => {
+  const { host, clients, spies } = await room(1);
+  let lastStateArg = null;
+  const origOnState = clients[0].cb.on_state;
+  clients[0].cb.on_state = (arg) => { lastStateArg = arg; origOnState(arg); };
+  host.start(4);
+  await host.broadcast(host.session.start_round());
+  await tick(20);
+  // Todos los asientos quedan en bot y avanzan muchos turnos sin esperar await.
+  for (let i = 0; i < 4; i++) host.session.afk_seats[i] = true;
+  host._apply_bot_seats();
+  for (let t = 0; t < 40 && !host.session.finished && host.session.phase !== Phase.ROUND_OVER; t++) {
+    const ev = host.session.tick(2.0);
+    if (ev.length) host.broadcast(ev);
+  }
+  await tick(80);
+  eq(clients[0].seq, host.seq, 'seq cliente igual a seq anfitrion tras rafaga');
+  eq(JSON.stringify(clients[0].mirror.state.hands.map((h) => h.length)),
+    JSON.stringify(host.session.state.hands.map((h) => h.length)), 'cuentas de mano identicas');
+  eq(clients[0].mirror.state.top?.id, host.session.state.top?.id, 'top descarte identico');
+  eq(clients[0].mirror.state.current, host.session.state.current, 'turno actual identico');
+  eq(clients[0].mirror.state.phase, host.session.state.phase, 'fase identica');
+  eq(clients[0].mirror.state.hands[1].map((c) => c.id).join(','),
+    host.session.state.hands[1].map((c) => c.id).join(','), 'mano propia identica');
+  // Verifica que send_full pasa MirrorSession en on_state (igual que ServerRoom).
+  await host.send_full();
+  await tick(30);
+  ok(lastStateArg && lastStateArg === clients[0].mirror && lastStateArg.state,
+    'on_state debe recibir MirrorSession igual que ServerRoom');
+  ok(spies[1].log.errors.length === 0, 'sin errores: ' + spies[1].log.errors.join('; '));
+});
+
+await test('MirrorSession actualiza el numero de cartas del compañero si cambia counts', () => {
+  const m = new MirrorSession(4, RuleSettings.classic(), ['A', 'B', 'C', 'D'], 0);
+  m.set_partner_hand(2, [
+    { color: 0, type: 0, value: 3, id: 'p1' },
+    { color: 1, type: 0, value: 5, id: 'p2' },
+    { color: 2, type: 0, value: 7, id: 'p3' },
+  ]);
+  m.apply_public({ teams: true, phase: Phase.PLAYING, current: 0, counts: [7, 7, 2, 7], deck_count: 10, bots: [false, true, false, true] });
+  eq(m.state.hands[2].length, 2, 'la mano del compañero no debe quedarse pegada en 3');
+});
+
+await test('desconexion en red sincroniza estado de bot inmediatamente a los demas clientes', async () => {
+  const { host, clients } = await room(2);
+  host.start(3);
+  await host.broadcast(host.session.start_round());
+  await tick(30);
+  eq(clients[0].mirror.is_bot(2), false, 'Cris empieza como humano');
+  clients[1].close();
+  await tick(40);
+  eq(clients[0].mirror.is_bot(2), true, 'Bruno ve inmediatamente que Cris paso a bot');
+});
+
 // ============================================================= Informe
 console.log('');
 if (failures.length) { console.log('FALLOS:'); for (const f of failures) console.log('  x ' + f); console.log(''); }

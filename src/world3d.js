@@ -38,11 +38,11 @@ const DISCARD_STEP_Y = 0.026;
 const SKIP_HEIGHT = 2.05;
 const MAX_DISCARD_SHOWN = 7;
 // Medio mundo util: hasta aqui llegan los abanicos de los rivales y el mazo.
-const ANCHO_UTIL = 6.65;
-// Posicion de reposo de la camara: ligeramente retirada para encuadrar toda la
-// mesa o la curvatura del planeta con todos los jugadores apoyados en su lugar.
-const CAM_Y = 9.5;
-const CAM_Z = 14.2;
+const ANCHO_UTIL = 6.3;
+// Posicion de reposo de la camara: encuadre cercano y calido sobre la mesa
+// o la curvatura del planeta con los jugadores y sus cartas bien visibles.
+const CAM_Y = 6.8;
+const CAM_Z = 10.2;
 const BASE_DIST = Math.hypot(CAM_Y, CAM_Z);
 // Plano a media altura por el que viaja una carta mientras se la arrastra:
 // asi va siempre justo debajo del dedo, sin hundirse en el planeta.
@@ -420,6 +420,7 @@ export class World3D {
     this.parallax = new THREE.Vector2(0, 0);
     this.parallax_on = true;
     this.parallax_strength = 1.0;
+    this.cam_dist = 1.35;
     this.parallax_idle = 0;
     this.parallax_hold = false;
     this.camera.position.copy(this.base_pos);
@@ -864,7 +865,7 @@ export class World3D {
     this.fans = [null, ...Array.from({ length: 5 }, () => new THREE.Group())];
     for (let i = 1; i <= 5; i++) this.scene.add(this.fans[i]);
     this.hand = new THREE.Group();
-    this.hand.position.set(0, 2.52, 6.95);
+    this.hand.position.set(0, 1.82, 5.05);
     this.hand.rotation.set(-0.36, 0, 0);
     this.scene.add(this.hand);
     this.raycaster = new THREE.Raycaster();
@@ -1755,6 +1756,20 @@ export class World3D {
 
   set_parallax_strength(v) { this.parallax_strength = v; }
 
+  /** Ajusta el zoom/distancia de la camara respecto a la mesa (0.7 = cerca, 1.6 = lejos). */
+  set_camera_distance(v) {
+    const n = Number(v);
+    this.cam_dist = Number.isFinite(n) ? Math.max(0.7, Math.min(1.6, n)) : 1.35;
+    this.resize();
+    // Actualiza al instante para que se note en vivo al arrastrar el control.
+    this.cam_pos.copy(this.base_pos);
+    this.camera.position.copy(this.cam_pos);
+    this.camera.lookAt(this.cam_look);
+    this.camera.updateMatrixWorld(true);
+    this.fit_hand();
+    this.camera_moved = true;
+  }
+
   _pick(objects) {
     this.raycaster.setFromCamera(this.ndc, this.camera);
     return this.raycaster.intersectObjects(objects, true);
@@ -1999,17 +2014,21 @@ export class World3D {
     // quepan los 5,8 de mundo que ocupan los rivales, y la mano se aleja con
     // ella para quedarse siempre en el mismo sitio de la pantalla.
     const media = Math.tan(this.camera.fov * Math.PI / 360) * this.camera.aspect;
-    const falta = ANCHO_UTIL / Math.max(0.05, media);
-    const mul = Math.min(1.7, Math.max(1, falta / BASE_DIST));
-    this.view_mul = mul;
-    // Cuando ni retirando la camara caben los rivales (una pantalla muy
-    // estrecha llega al tope), se les acerca al centro lo justo para que no se
-    // salgan. En apaisado sale 1 y se quedan donde se pusieron.
     const antes = this.spread;
     const prevNarrow = this._last_narrow;
     const narrow = this.camera.aspect < 0.9;
     this._last_narrow = narrow;
-    this.spread = Math.min(1, (BASE_DIST * mul * media * 0.9) / ANCHO_UTIL);
+    let baseMul = 1;
+    if (narrow) {
+      const falta = ANCHO_UTIL / Math.max(0.05, media);
+      baseMul = Math.min(1.65, Math.max(1, falta / BASE_DIST));
+      this.spread = Math.min(1, (BASE_DIST * baseMul * media * 0.9) / ANCHO_UTIL);
+    } else {
+      baseMul = 1;
+      this.spread = 1;
+    }
+    const mul = baseMul * (this.cam_dist || 1.35);
+    this.view_mul = mul;
     if (antes === undefined || Math.abs(antes - this.spread) > 0.001 || prevNarrow !== narrow) this._layout_fans();
     if (prevNarrow !== undefined && prevNarrow !== narrow && this.seats.length >= 2) {
       for (let p = 1; p <= 5; p++) {
@@ -2034,8 +2053,9 @@ export class World3D {
       this.cam_pos.copy(this.base_pos);
       this.camera.position.copy(this.cam_pos);
       this.camera.lookAt(this.cam_look);
+      this.camera.updateMatrixWorld(true);
     }
-    this.hand.position.set(0, 2.52 * mul, 6.95 * mul);
+    this.hand.position.set(0, 1.82 * mul, 5.05 * mul);
     this.fit_hand();
   }
 

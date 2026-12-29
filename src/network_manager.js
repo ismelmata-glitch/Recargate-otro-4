@@ -69,6 +69,9 @@ export class NetworkManager {
     this._timers = [];
     this._lobby_timer = null;
     this._closed = false;
+    this._tx_chain = Promise.resolve();
+    this._rx_chain = Promise.resolve();
+    this._resync_pending = false;
   }
 
   // --------------------------------------------------------------- apertura
@@ -161,7 +164,11 @@ export class NetworkManager {
         changed = true;
       }
     }
-    if (changed) { this._apply_bot_seats(); this._push_lobby(); }
+    if (changed) {
+      this._apply_bot_seats();
+      this._push_lobby();
+      if (this.started || this.session) this.send_full();
+    }
   }
 
   _maybe_inherit(here) {
@@ -238,10 +245,14 @@ export class NetworkManager {
     }
     seat.connected = true; seat.bot = false; seat.left_at = 0;
     const idx = this.seats.indexOf(seat);
-    if (idx >= 0 && this.session?.is_afk(idx)) this.session.resume_human(idx);
+    let resumeEv = [];
+    if (idx >= 0 && this.session?.is_afk(idx)) resumeEv = this.session.resume_human(idx);
     this._apply_bot_seats();
     this._push_lobby();
-    if (this.started || this.session) this.send_full();
+    if (this.started || this.session) {
+      if (resumeEv.length) this.cb.on_events(resumeEv);
+      else this.send_full();
+    }
   }
 
   _deny(id, reason) {
@@ -493,46 +504,15 @@ export class NetworkManager {
   }
 
   // --------------------------------------------------------------- difusion
-  /** Anfitrion: publica un lote de eventos ya aplicados a su estado. */
-  async broadcast(ev) {
-    if (!this.is_host || !this.session || !this.transport) return;
-    this._record_win(ev);
-    this.seq += 1;
-    const { pub, secrets } = redact(ev);
-    this.transport.emit('events', {
-      seq: this.seq,
-      ev: pub,
-      secrets: await this._seal_per_seat(secrets),
-      hands: await this._seal_hands(),
-      state: public_state(this.session),
-      wins: this._wins_list(),
-      host_pub: this.host_pub,
-    });
-  }
-
-  /** Anfitrion: estado completo, para quien llega tarde o pierde un lote. */
-  async send_full() {
-    if (!this.is_host || !this.session || !this.transport) return;
-    this.transport.emit('full', {
-      seq: this.seq,
-      state: public_state(this.session),
-      hands: await this._seal_hands(),
-      wins: this._wins_list(),
-      host_pub: this.host_pub,
-      names: this.names,
-      rules: this.rules.to_dict(),
-      card_style: this.card_style,
-    });
-  }
-
-  async _seal_hands() {
-    const out = {};
+  /** Snapshots raw hand payloads synchronously so async sealing never sees future mutations. */
+  _snapshot_hands() {
     const st = this.session.state;
     const teams = !!(st.teams && can_team_mode(this.seats.length));
+    const snaps = [];
     for (let i = 0; i < this.seats.length; i++) {
       const s = this.seats[i];
       if (!s.id || !s.connected) continue;
-      const pub = (this.peers.get(s.id) || {}).pub;
+      const pub = (this.peers.get(s.id) || {}).pub || null;
       const hand = st.hands[i].map((c) => c.to_dict());
       let payload = hand;
       if (teams) {
@@ -541,61 +521,155 @@ export class NetworkManager {
           payload = { hand, partner_seat: ps, partner_hand: st.hands[ps].map((c) => c.to_dict()) };
         }
       }
-      out[s.id] = pub ? await seal(this.keys, pub, payload) : { plain: payload };
+      snaps.push({ id: s.id, pub, payload });
+    }
+    return snaps;
+  }
+
+  _snapshot_per_seat(by_seat) {
+    const snaps = [];
+    for (const [seat, payload] of Object.entries(by_seat)) {
+      const s = this.seats[Number(seat)];
+      if (!s || !s.id || !s.connected) continue;
+      const pub = (this.peers.get(s.id) || {}).pub || null;
+      snaps.push({ id: s.id, pub, payload });
+    }
+    return snaps;
+  }
+
+  /** Anfitrion: publica un lote de eventos ya aplicados a su estado. */
+  broadcast(ev) {
+    if (!this.is_host || !this.session || !this.transport) return Promise.resolve();
+    this._record_win(ev);
+    this.seq += 1;
+    const seq = this.seq;
+    const { pub, secrets } = redact(ev);
+    const state = public_state(this.session);
+    const wins = this._wins_list().slice();
+    const host_pub = this.host_pub;
+    const secretSnaps = this._snapshot_per_seat(secrets);
+    const handSnaps = this._snapshot_hands();
+    const run = async () => {
+      if (this._closed || !this.transport) return;
+      this.transport.emit('events', {
+        seq,
+        ev: pub,
+        secrets: await this._seal_snaps(secretSnaps),
+        hands: await this._seal_snaps(handSnaps),
+        state,
+        wins,
+        host_pub,
+      });
+    };
+    this._tx_chain = this._tx_chain.then(run, run);
+    return this._tx_chain;
+  }
+
+  /** Anfitrion: estado completo, para quien llega tarde o pierde un lote. */
+  send_full() {
+    if (!this.is_host || !this.session || !this.transport) return Promise.resolve();
+    const seq = this.seq;
+    const state = public_state(this.session);
+    const wins = this._wins_list().slice();
+    const host_pub = this.host_pub;
+    const names = this.names.slice();
+    const rules = this.rules.to_dict();
+    const card_style = this.card_style;
+    const handSnaps = this._snapshot_hands();
+    const run = async () => {
+      if (this._closed || !this.transport) return;
+      this.transport.emit('full', {
+        seq,
+        state,
+        hands: await this._seal_snaps(handSnaps),
+        wins,
+        host_pub,
+        names,
+        rules,
+        card_style,
+      });
+    };
+    this._tx_chain = this._tx_chain.then(run, run);
+    return this._tx_chain;
+  }
+
+  async _seal_snaps(snaps) {
+    const out = {};
+    for (const item of snaps) {
+      out[item.id] = item.pub ? await seal(this.keys, item.pub, item.payload) : { plain: item.payload };
     }
     return out;
   }
 
+  async _seal_hands() {
+    return this._seal_snaps(this._snapshot_hands());
+  }
+
   async _seal_per_seat(by_seat) {
-    const out = {};
-    for (const [seat, payload] of Object.entries(by_seat)) {
-      const s = this.seats[Number(seat)];
-      if (!s || !s.id || !s.connected) continue;
-      const pub = (this.peers.get(s.id) || {}).pub;
-      out[s.id] = pub ? await seal(this.keys, pub, payload) : { plain: payload };
-    }
-    return out;
+    return this._seal_snaps(this._snapshot_per_seat(by_seat));
   }
 
   /** Estado sin mano ajena, sin mazo y sin semilla (seccion 10.3). */
 
   // -------------------------------------------------------------- recepcion
-  async _on_events(d, from) {
-    if (this.is_host || !d || typeof d !== 'object') return;
-    if (this.host_id && from && from !== this.host_id) return;      // solo el anfitrion
-    if (!this.mirror) return;
-    const seq = Number(d.seq);
-    if (!Number.isInteger(seq)) return;
-    if (seq <= this.seq) return;                                    // repetido
-    if (seq !== this.seq + 1) { this.send_intent('resync'); return; }
-    this.seq = seq;
-    if (typeof d.host_pub === 'string') this.host_pub = d.host_pub;
-    if (Array.isArray(d.wins)) this._wins_cache = d.wins;
-    const mine = await this._open_mine(d.secrets);
-    const ev = restore(Array.isArray(d.ev) ? d.ev : [], mine);
-    await this._apply_hands(d.hands);
-    this.mirror.apply_public(d.state);
-    this.cb.on_events(ev);
+  _on_events(d, from) {
+    const run = async () => {
+      if (this._closed || this.is_host || !d || typeof d !== 'object') return;
+      if (this.host_id && from && from !== this.host_id) return;      // solo el anfitrion
+      if (!this.mirror) return;
+      const seq = Number(d.seq);
+      if (!Number.isInteger(seq)) return;
+      if (seq <= this.seq) return;                                    // repetido
+      if (seq !== this.seq + 1) {
+        if (!this._resync_pending) {
+          this._resync_pending = true;
+          this.send_intent('resync');
+        }
+        return;
+      }
+      this.seq = seq;
+      this._resync_pending = false;
+      if (typeof d.host_pub === 'string') this.host_pub = d.host_pub;
+      if (Array.isArray(d.wins)) this._wins_cache = d.wins;
+      const mine = await this._open_mine(d.secrets);
+      const ev = restore(Array.isArray(d.ev) ? d.ev : [], mine);
+      await this._apply_hands(d.hands);
+      this.mirror.apply_public(d.state);
+      this.cb.on_events(ev);
+    };
+    this._rx_chain = this._rx_chain.then(run, run);
+    return this._rx_chain;
   }
 
-  async _on_full(d, from) {
-    if (this.is_host || !d || typeof d !== 'object') return;
-    if (this.host_id && from && from !== this.host_id) return;
-    if (!this.mirror) return;
-    if (typeof d.host_pub === 'string') this.host_pub = d.host_pub;
-    if (Array.isArray(d.wins)) this._wins_cache = d.wins;
-    if (Array.isArray(d.names)) this.names = d.names.map((x) => String(x).slice(0, 14));
-    if (typeof d.card_style === 'string') {
-      const next = get_card_style(d.card_style).id;
-      if (next !== this.card_style) {
-        this.card_style = next;
-        this.cb.on_card_style?.(next);
+  _on_full(d, from) {
+    const run = async () => {
+      if (this._closed || this.is_host || !d || typeof d !== 'object') return;
+      if (this.host_id && from && from !== this.host_id) return;
+      if (!this.mirror) return;
+      const incomingSeq = Number(d.seq) || 0;
+      const incomingRound = Number(d.state?.round_number) || 0;
+      const curRound = Number(this.mirror.state?.round_number) || 0;
+      if (!this._resync_pending && incomingSeq > 0 && incomingRound === curRound && incomingSeq < this.seq) {
+        return;                                                       // snapshot viejo
       }
-    }
-    this.seq = Number(d.seq) || 0;
-    await this._apply_hands(d.hands);
-    this.mirror.apply_public(d.state);
-    this.cb.on_state(this.mirror.state);
+      if (typeof d.host_pub === 'string') this.host_pub = d.host_pub;
+      if (Array.isArray(d.wins)) this._wins_cache = d.wins;
+      if (Array.isArray(d.names)) this.names = d.names.map((x) => String(x).slice(0, 14));
+      if (typeof d.card_style === 'string') {
+        const next = get_card_style(d.card_style).id;
+        if (next !== this.card_style) {
+          this.card_style = next;
+          this.cb.on_card_style?.(next);
+        }
+      }
+      this.seq = incomingSeq;
+      this._resync_pending = false;
+      await this._apply_hands(d.hands);
+      this.mirror.apply_public(d.state);
+      this.cb.on_state(this.mirror);
+    };
+    this._rx_chain = this._rx_chain.then(run, run);
+    return this._rx_chain;
   }
 
   async _open_mine(secrets) {
@@ -636,7 +710,14 @@ export class NetworkManager {
     const seat = this.seats.findIndex((s) => s.id === id && s.connected);
     if (d.kind === 'leave') {
       const s = this.seats.find((x) => x.id === id);
-      if (s) { s.connected = false; s.bot = true; s.left_at = Date.now(); this._apply_bot_seats(); this._push_lobby(); }
+      if (s) {
+        s.connected = false;
+        s.bot = true;
+        s.left_at = Date.now();
+        this._apply_bot_seats();
+        this._push_lobby();
+        if (this.started || this.session) this.send_full();
+      }
       return;
     }
     if (seat < 0) return;
@@ -658,8 +739,10 @@ export class NetworkManager {
       case 'catch_uno': ev = s.catch_uno(seat, Number(d.target)); break;
       case 'resume_play': {
         const seatObj = this.seats[seat];
-        if (!seatObj || seatObj.bot || !seatObj.connected) return;
+        if (!seatObj || seatObj.permanent_bot || !seatObj.connected) return;
+        seatObj.bot = false;
         ev = s.resume_human(seat);
+        this._apply_bot_seats();
         break;
       }
       case 'next_round': ev = s.next_round(); break;

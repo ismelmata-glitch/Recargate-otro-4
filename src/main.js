@@ -35,6 +35,7 @@ class Game {
     this.intent_lock_until = 0; // evita doble envio rapido en modo online
     this._fast_catchup = false;
     this._resuming_until = 0;
+    this._drain_gen = 0;
     this._return_lobby_timer = null;
     this.show_fps = false;
     this.fps_frames = 0;
@@ -98,6 +99,12 @@ class Game {
     let savedFps = false;
     try { savedFps = localStorage.getItem('uno3d_show_fps') === '1'; } catch (err) {}
     this.set_show_fps(savedFps, false);
+    let savedCamDist = 135;
+    try {
+      const d = parseInt(localStorage.getItem('uno3d_cam_dist'), 10);
+      if (Number.isFinite(d)) savedCamDist = d;
+    } catch (err) {}
+    this.set_camera_distance(savedCamDist, false);
     this.world_filter = 'all';
     this.card_style_filter = 'all';
     this.drop_visible = false;
@@ -347,6 +354,9 @@ class Game {
     if (pwa.is_installed()) pwa.go_fullscreen(document.documentElement, this.orientation);
     this.online = null;
     this.me = LOCAL;
+    this._drain_gen++;
+    this.queue.length = 0;
+    this.draining = false;
     this.set_card_style(this.local_card_style, { from_remote: true, silent: true });
     const count = this.bots + 1;
     const names = ['Tú'];
@@ -389,7 +399,7 @@ class Game {
         this.intent_lock_until = 0;
         if (this.session && !this.session.is_afk?.(this.me)) this._resuming_until = 0;
         if (this.session) {
-          this.sync_all();
+          if (!this.draining) this.sync_all();
           const ph = this.session.state.phase;
           if ((ph === Phase.ROUND_OVER || ph === Phase.GAME_OVER) && $('result').classList.contains('hidden')) {
             this.show_result({ winner: this.session.state.winner, points: 0 });
@@ -397,7 +407,12 @@ class Game {
         }
       },
       // Durante la partida el vestibulo no se ve: el aviso va al HUD.
-      on_error: (t) => { this.intent_lock_until = 0; this.lobby_say(t, 'bad'); if (this.session) this.hud.toast(t, 4200); },
+      on_error: (t) => {
+        this.intent_lock_until = 0;
+        this._resuming_until = 0;
+        this.lobby_say(t, 'bad');
+        if (this.session) { this.hud.toast(t, 4200); this.sync_hud(); }
+      },
       // Un aviso que no es un fallo: «espera, que esto va». En gris, no en rojo.
       on_info: (t) => { this.lobby_say(t); if (this.session) this.hud.toast(t, 3000); },
     };
@@ -641,8 +656,10 @@ class Game {
     this.me = info.me;
     this.rules = info.rules.clone();
     this.session = info.session;
+    this._drain_gen++;
     this.queue.length = 0;
     this.draining = false;
+    this.intent_lock_until = 0;
     this.refresh_rules();
     if (info.card_style) {
       this.set_card_style(info.card_style, { from_remote: true, silent: true });
@@ -671,6 +688,7 @@ class Game {
     this._fast_catchup = false;
     this._resuming_until = 0;
     this.session = null;
+    this._drain_gen++;
     this.queue.length = 0;
     this.draining = false;
     this.seat_choice = 0;
@@ -688,6 +706,9 @@ class Game {
     if (this._return_lobby_timer) { clearTimeout(this._return_lobby_timer); this._return_lobby_timer = null; }
     this._fast_catchup = false;
     this._resuming_until = 0;
+    this._drain_gen++;
+    this.queue.length = 0;
+    this.draining = false;
     if (!this.online) return;
     this.online.close();
     this.online = null;
@@ -722,9 +743,7 @@ class Game {
     }
     const ev = this.session.resume_human(this.me);
     if (!ev || !ev.length) return false;
-    if (this.online && this.online.is_host) this.online.broadcast(ev);
-    this.queue.push(...ev);
-    if (!this.draining) this.drain();
+    this.enqueue(ev);
     this.sync_hud();
     return true;
   }
@@ -736,14 +755,18 @@ class Game {
    * instante a una jugada imposible: la decision real la toma el anfitrion.
    */
   order(kind, data, local_fn, precheck = null) {
-    if (this.session && kind !== 'resume_play' && this.session.is_afk?.(this.me)) return false;
+    if (this.session && kind !== 'resume_play' && kind !== 'next_round' && this.session.is_afk?.(this.me)) return false;
     if (this.online && !this.online.is_host) {
-      if (!this.session || this.draining) return false;
-      const isTurnAction = kind !== 'resume_play' && kind !== 'call_uno' && kind !== 'catch_uno';
+      if (!this.session || (this.draining && kind !== 'next_round')) return false;
+      const isTurnAction = kind !== 'resume_play' && kind !== 'call_uno' && kind !== 'catch_uno' && kind !== 'next_round';
       if (isTurnAction && Date.now() < this.intent_lock_until) return false;
       if (precheck && !precheck()) { this.audio.block(); return false; }
+      const sent = this.online.send_intent(kind, data);
+      if (sent === false) {
+        this.hud.toast('Sin conexión con la sala: reintentando…', 2500);
+        return false;
+      }
       if (isTurnAction) this.intent_lock_until = Date.now() + 1200;
-      this.online.send_intent(kind, data);
       return true;
     }
     return this.act(local_fn);
@@ -929,7 +952,9 @@ class Game {
         // Se juega al soltarla sobre el tablero, y tambien con un toque seco:
         // quien prefiera tocar no tiene que aprender el gesto nuevo.
         const quiere = !cancelado && (r.soltable || !movido);
-        const entra = quiere && this.puede_jugar(r.card.id);
+        const locked = !!(this.online && !this.online.is_host && Date.now() < this.intent_lock_until);
+        const afk = !!(this.session && this.session.is_afk?.(this.me));
+        const entra = quiere && !afk && !locked && this.puede_jugar(r.card.id);
         if (entra) r.mesh.visible = false;
         this.world.return_card(r.mesh, entra);
         if (quiere) this.try_play(r.card.id);
@@ -1006,11 +1031,34 @@ class Game {
       $('set-parallax-val').textContent = `${pct}%`;
     });
     $('set-fps')?.addEventListener('change', (e) => this.set_show_fps(e.target.checked, true));
+    $('set-cam-dist-range')?.addEventListener('input', (e) => {
+      const pct = parseInt(e.target.value, 10) || 135;
+      this.set_camera_distance(pct, true);
+    });
+    $('set-cam-dist-reset')?.addEventListener('click', () => {
+      this.audio.click();
+      this.set_camera_distance(135, true);
+    });
     for (const b of document.querySelectorAll('#set-orient button')) {
       b.addEventListener('click', () => this.set_orientation(b.dataset.orient || 'auto'));
     }
     for (const b of document.querySelectorAll('#set-turn-colors button')) {
       b.addEventListener('click', () => this.set_turn_color(b.dataset.color || 'gold', true));
+    }
+  }
+
+  set_camera_distance(pct, save = false) {
+    const val = Math.max(70, Math.min(160, Math.round((Number(pct) || 135) / 5) * 5));
+    this.camera_distance = val;
+    const range = $('set-cam-dist-range');
+    if (range && range.value !== String(val)) range.value = String(val);
+    const label = $('set-cam-dist-val');
+    if (label) label.textContent = `${val}%`;
+    this.world.set_camera_distance(val / 100);
+    this.hud.layout_avatars();
+    this.sync_hud();
+    if (save) {
+      try { localStorage.setItem('uno3d_cam_dist', String(val)); } catch (e) { /* sin memoria */ }
     }
   }
 
@@ -1330,27 +1378,30 @@ class Game {
 
   async drain() {
     if (this.draining || !this.session) return;
+    const gen = this._drain_gen;
     this.draining = true;
     this.session.set_paused(true);
     this.hud.set_my_turn_cue(false);
     this.hud.show_color_wheel(false);
     this.hud.show_dialog(false);
     while (this.queue.length) {
-      if (!this.session) { this.queue.length = 0; break; }
+      if (!this.session || gen !== this._drain_gen) break;
       const e = this.queue.shift();
       if (e.type === 'card_drawn') {
         const run = [e];
         while (this.queue.length && this.queue[0].type === 'card_drawn' && this.queue[0].player === e.player) {
           run.push(this.queue.shift());
         }
-        await this.animate_draws(e.player, run);
+        await this.animate_draws(e.player, run, gen);
       } else {
-        await this.play_event(e);
+        await this.play_event(e, gen);
       }
+      if (gen !== this._drain_gen) return;
     }
     if (!this._fast_catchup) {
-      while (this.session && this.world.busy) await wait(0.04);
+      while (this.session && gen === this._drain_gen && this.world.busy) await wait(0.04);
     }
+    if (gen !== this._drain_gen) return;
     this._fast_catchup = false;
     this.draining = false;
     if (!this.session) return;
@@ -1358,12 +1409,33 @@ class Game {
     this.session.set_paused(false);
   }
 
-  async play_event(e) {
-    if (!this.session) return;
+  _update_seat_count(player, count) {
+    if (!this.session || !Number.isInteger(player) || !Number.isInteger(count)) return;
     const st = this.session.state;
-    const myTurnReady = st.current === this.me && !this.session.is_afk?.(this.me)
-      && st.phase !== Phase.ROUND_OVER && st.phase !== Phase.GAME_OVER;
-    const fast = this._fast_catchup || this.queue.length >= 3 || myTurnReady;
+    if (player < 0 || player >= st.player_count) return;
+    const isPartner = st.teams && can_team_mode(st.player_count)
+      && player === partner_of(this.me, st.player_count) && !st.eliminated[player];
+    if (player !== this.me && !isPartner) {
+      this.world.sync_opponent(player, count);
+    } else if (isPartner) {
+      this.sync_table_seat(player);
+    }
+    const pin = this.hud.pins[player];
+    if (pin) {
+      this.hud.set_avatar(player, {
+        count,
+        turn: st.current === player && st.phase !== Phase.ROUND_OVER && st.phase !== Phase.GAME_OVER,
+        elim: st.eliminated[player],
+        afk: !!(this.session.is_afk && this.session.is_afk(player)),
+        pickable: pin.pin.classList.contains('pickable'),
+      });
+    }
+  }
+
+  async play_event(e, gen = this._drain_gen) {
+    if (!this.session || gen !== this._drain_gen) return;
+    const st = this.session.state;
+    const fast = this._fast_catchup || this.queue.length >= 6;
     switch (e.type) {
       case 'round_started': {
         if (fast) {
@@ -1401,7 +1473,9 @@ class Game {
         if (local) {
           // La carta sale de la mano antes de volar: si no, se veria dos veces.
           this.world.sync_hand(st.hands[this.me], new Set(), false);
-        } else this.sync_table_seat(e.player);
+        }
+        if (Number.isInteger(e.hand_count)) this._update_seat_count(e.player, e.hand_count);
+        else if (!local) this.sync_table_seat(e.player);
         this.audio.card_hit();
         const card = CardData.from_dict(e.card);
         if (fast) {
@@ -1418,7 +1492,7 @@ class Game {
           this.world.shockwave(card.is_wild ? st.active_color : card.color);
         }
         await this.world.animate_play(e.card, this.world.seat_world_position(e.player, 0.3));
-        if (!this.session) return;
+        if (!this.session || gen !== this._drain_gen) return;
         this.world.sync_discard(st.discard.map((c) => c.to_dict()));
         // El cilindro de «saltado» solo se queda si la carta corta el turno.
         if (card.type !== CardType.SKIP) this.world.hide_skip();
@@ -1428,7 +1502,8 @@ class Game {
         this.hud.toast(`¡Descarta todo! ${e.cards.length} cartas más`);
         this.world.sync_discard(st.discard.map((c) => c.to_dict()));
         if (e.player === this.me) this.world.sync_hand(st.hands[this.me], new Set(), false);
-        else this.sync_table_seat(e.player);
+        if (Number.isInteger(e.hand_count)) this._update_seat_count(e.player, e.hand_count);
+        else if (e.player !== this.me) this.sync_table_seat(e.player);
         if (!fast) await wait(0.15);
         break;
       case 'color_changed':
@@ -1458,13 +1533,19 @@ class Game {
       case 'hands_swapped':
         this.hud.float(e.a, '¡Cambio!');
         this.hud.float(e.b, '¡Cambio!');
-        for (let i = 0; i < st.player_count; i++) this.sync_table_seat(i);
+        for (let i = 0; i < st.player_count; i++) {
+          if (Array.isArray(e.counts) && Number.isInteger(e.counts[i])) this._update_seat_count(i, e.counts[i]);
+          else this.sync_table_seat(i);
+        }
         this.audio.deal();
         if (!fast) await wait(0.45);
         break;
       case 'hands_rotated':
         this.hud.toast('¡Las manos rotan!');
-        for (let i = 0; i < st.player_count; i++) this.sync_table_seat(i);
+        for (let i = 0; i < st.player_count; i++) {
+          if (Array.isArray(e.counts) && Number.isInteger(e.counts[i])) this._update_seat_count(i, e.counts[i]);
+          else this.sync_table_seat(i);
+        }
         this.audio.deal();
         if (!fast) await wait(0.45);
         break;
@@ -1575,33 +1656,34 @@ class Game {
     }
   }
 
-  async animate_draws(player, run) {
-    if (!this.session) return;
+  async animate_draws(player, run, gen = this._drain_gen) {
+    if (!this.session || gen !== this._drain_gen) return;
     const st = this.session.state;
-    const myTurnReady = st.current === this.me && !this.session.is_afk?.(this.me)
-      && st.phase !== Phase.ROUND_OVER && st.phase !== Phase.GAME_OVER;
+    const fast = this._fast_catchup || this.queue.length >= 6;
     if (run.length >= 2) this.hud.float(player, `+${run.length}`);
-    if (this._fast_catchup || this.queue.length >= 3 || myTurnReady) {
+    if (fast) {
       const last = run[run.length - 1];
       this.world.sync_deck(last.deck_count);
-      if (player !== this.me) this.sync_table_seat(player);
+      if (Number.isInteger(last.hand_count)) this._update_seat_count(player, last.hand_count);
+      else if (player !== this.me) this.sync_table_seat(player);
       this.sync_hud();
       return;
     }
     for (let i = 0; i < run.length; i++) {
-      if (!this.session) return;
+      if (!this.session || gen !== this._drain_gen) return;
       const e = run[i];
       this.world.sync_deck(e.deck_count);
       this.audio.draw_card();
       const mia = player === this.me;
       this.world.animate_draw(this.world.seat_world_position(player, 0.2),
         mia ? CardData.from_dict(e.card) : null);
-      if (!mia) this.sync_table_seat(player);
+      if (Number.isInteger(e.hand_count)) this._update_seat_count(player, e.hand_count);
+      else if (!mia) this.sync_table_seat(player);
       await wait(0.08);                       // 0,08 s entre cartas
     }
-    if (!this.session) return;
+    if (!this.session || gen !== this._drain_gen) return;
     await wait(0.2);
-    if (!this.session) return;
+    if (!this.session || gen !== this._drain_gen) return;
     this.sync_hud();
   }
 
@@ -1632,7 +1714,7 @@ class Game {
       const is_actor = s.actor === i && !this.draining;
       this.hud.set_avatar(i, {
         count: st.hands[i].length,
-        turn: st.current === i && st.phase !== Phase.ROUND_OVER,
+        turn: st.current === i && st.phase !== Phase.ROUND_OVER && st.phase !== Phase.GAME_OVER,
         elim: st.eliminated[i],
         afk: !!(s.is_afk && s.is_afk(i)),
         pickable: !is_my_afk && st.phase === Phase.CHOOSING_SWAP_TARGET && st.resume && st.resume.player === this.me
@@ -1815,7 +1897,7 @@ class Game {
     if (p && !s.is_bot(s.actor)) {
       this.hud.set_avatar(s.actor, {
         count: s.state.hands[s.actor].length,
-        turn: s.state.current === s.actor,
+        turn: s.state.current === s.actor && s.state.phase !== Phase.ROUND_OVER && s.state.phase !== Phase.GAME_OVER,
         elim: s.state.eliminated[s.actor],
         afk: !!(s.is_afk && s.is_afk(s.actor)),
         pickable: p.pin.classList.contains('pickable'),

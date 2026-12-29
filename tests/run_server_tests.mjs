@@ -427,6 +427,76 @@ async function pruebas() {
     await hasta(() => l2.room.is_leader === true, 4000));
   l2.room.close();
   await dormir(150);
+
+  // ------------------------------------------------------- next_round y sync inmediato de bots
+  const nrRules = RuleSettings.classic();
+  nrRules.win_points = 500;
+  const n1 = cliente('Nora');
+  const n2 = cliente('Omar');
+  await n1.room.create('Nora', nrRules);
+  await hasta(() => n1.room.code);
+  await n2.room.join(n1.room.code, 'Omar');
+  await hasta(() => n2.room.me_seat === 1);
+  n1.room.set_rules(nrRules);
+  await hasta(() => n2.room.rules.win_points === 500);
+  n1.room.start(2);
+  await hasta(() => n1.room.mirror?.state.hands[0]?.length === 7 && n2.room.mirror?.state.hands[1]?.length === 7);
+
+  // Desconexion y reconexion notifican de inmediato a Nora sin esperar un turno del bot.
+  const tokN2 = n2.room.token;
+  const codeN = n1.room.code;
+  n2.room.close();
+  check('al desconectar Omar, Nora ve bots[1]=true de inmediato',
+    await hasta(() => n1.room.mirror?.bots?.[1] === true, 1200));
+  const n2Back = cliente('Omar');
+  await n2Back.room._open(DIR);
+  n2Back.room.code = codeN;
+  n2Back.room.token = tokN2;
+  n2Back.room._send('rpc_request_reconnect', { code: codeN, token: tokN2 });
+  check('al reconectar Omar, Nora ve bots[1]=false de inmediato',
+    await hasta(() => n1.room.mirror?.bots?.[1] === false, 1500));
+
+  // Intento fuera de turno resincroniza con full_state al emisor.
+  const estadoAntes = n1.log.estado;
+  const fueraN = n1.room.mirror.state.current === 0 ? n2Back : n1;
+  const estadoFueraAntes = fueraN.log.estado;
+  fueraN.room.send_intent('draw', {});
+  check('intencion rechazada devuelve full_state al cliente',
+    await hasta(() => fueraN.log.estado > estadoFueraAntes, 1500));
+  void estadoAntes;
+
+  // Jugar ronda 1 hasta ROUND_OVER y confirmar que ronda 2 llega con round_started (sin perder seq).
+  const drvN = (c, seat) => setInterval(() => {
+    const st = c.room.mirror?.state; const eng = c.room.mirror?.engine;
+    if (!st || !eng || st.current !== seat) return;
+    if (st.phase === Phase.PLAYING) {
+      const ids = eng.playable_ids(st, seat);
+      if (ids.length) c.room.send_intent('play', { card_id: ids[0] });
+      else if (!st.has_drawn) c.room.send_intent('draw');
+      else c.room.send_intent('pass');
+    } else if (st.phase === Phase.CHOOSING_COLOR) c.room.send_intent('color', { color: 0 });
+    else if (st.phase === Phase.CHOOSING_SWAP_TARGET) c.room.send_intent('swap', { target: 1 - seat });
+    else if (st.phase === Phase.CHALLENGING) c.room.send_intent('challenge', { value: false });
+  }, 60);
+  const dn1 = drvN(n1, 0), dn2 = drvN(n2Back, 1);
+  const finR1 = await hasta(() => n1.room.mirror?.state.phase === Phase.ROUND_OVER
+    || n1.room.mirror?.state.phase === Phase.GAME_OVER, 30000);
+  clearInterval(dn1); clearInterval(dn2);
+  if (finR1 && n1.room.mirror?.state.phase === Phase.ROUND_OVER) {
+    const rs1 = n1.log.eventos.filter((e) => e.type === 'round_started').length;
+    const rs2 = n2Back.log.eventos.filter((e) => e.type === 'round_started').length;
+    n1.room.send_intent('next_round', {});
+    const okR2 = await hasta(() =>
+      n1.log.eventos.filter((e) => e.type === 'round_started').length > rs1
+      && n2Back.log.eventos.filter((e) => e.type === 'round_started').length > rs2, 3000);
+    check('next_round entrega round_started de ronda 2 a ambos clientes sin perder seq', okR2,
+      `n1=${n1.log.eventos.filter((e) => e.type === 'round_started').length} n2=${n2Back.log.eventos.filter((e) => e.type === 'round_started').length}`);
+  } else {
+    check('ronda 1 de next_round termino para probar ronda 2', finR1, `fase=${n1.room.mirror?.state.phase}`);
+  }
+  n1.room.close();
+  n2Back.room.close();
+  await dormir(150);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
