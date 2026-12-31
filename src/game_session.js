@@ -37,6 +37,11 @@ export class GameSession {
   is_bot(p) { return !!this.bot_seats[p]; }
   is_afk(p) { return !!this.afk_seats[p]; }
 
+  get turn_seconds() {
+    return (this.rules && typeof this.rules.turn_time === 'number' && this.rules.turn_time > 0) ? this.rules.turn_time
+      : (this.rules && this.rules.turn_time === 0 ? Infinity : 20);
+  }
+
   /** Devuelve el control al humano cuando pulsa «Jugar» tras el relevo de la IA. */
   resume_human(seat) {
     if (seat < 0 || seat >= this.afk_seats.length) return [];
@@ -65,7 +70,7 @@ export class GameSession {
     if (this.actor === seat && !this.finished) {
       if (v) { this.bot_delay = this.bot.think_delay(); this.timer = -1; }
       else {
-        const fallback = this.actor_kind === 'turn' ? TURN_SECONDS : CHOICE_SECONDS;
+        const fallback = this.actor_kind === 'turn' ? this.turn_seconds : CHOICE_SECONDS;
         this.timer = this.timer_total > 0 ? this.timer_total : fallback;
         this.bot_delay = -1;
       }
@@ -188,7 +193,7 @@ export class GameSession {
     let actor = -1, kind = '', limit = CHOICE_SECONDS;
     switch (st.phase) {
       case Phase.PLAYING:
-        actor = st.current; kind = 'turn'; limit = TURN_SECONDS; break;
+        actor = st.current; kind = 'turn'; limit = this.turn_seconds; break;
       case Phase.CHOOSING_COLOR:
         actor = st.pending_roulette ? st.current : (st.resume ? st.resume.player : st.current);
         kind = 'color'; break;

@@ -111,7 +111,7 @@ class Room {
       teams: this.teams,
       pair_humans: this.pair_humans,
       wins: this.wins_list(),
-      seats: this.seats.map((s) => ({ name: s.name, is_bot: s.is_bot, connected: s.connected })),
+      seats: this.seats.map((s) => ({ name: s.name, avatar: s.avatar || '🤖', is_bot: s.is_bot, connected: s.connected })),
     };
   }
 
@@ -367,7 +367,12 @@ function handle(peer, method, p) {
       const room = new Room(new_code());
       if (typeof p.card_style === 'string') room.card_style = get_card_style(p.card_style).id;
       rooms.set(room.code, room);
-      room.seats.push({ token: crypto.randomUUID(), peer, name: String(p.name || 'Anfitrion').slice(0, 16), is_bot: false, connected: true });
+      room.seats.push({
+        token: crypto.randomUUID(), peer,
+        name: String(p.name || 'Anfitrion').slice(0, 16),
+        avatar: String(p.avatar || '🤖').slice(0, 8),
+        is_bot: false, connected: true,
+      });
       room.host = 0;
       send(peer, 'rpc_sync_lobby', room.lobby_dict());
       send(peer, 'rpc_room_token', { token: room.seats[0].token, code: room.code, seat: 0 });
@@ -378,6 +383,7 @@ function handle(peer, method, p) {
       if (!room) return error(peer, 'no_room', 'Esa sala no existe.');
       const reqName = String(p.name || '').trim().slice(0, 16);
       const reqNameLow = reqName.toLowerCase();
+      const reqAvatar = String(p.avatar || '🤖').slice(0, 8);
       let reclaim = -1;
       if (typeof p.token === 'string' && p.token) {
         reclaim = room.seats.findIndex((s) => s && !s.is_bot && !s.connected && s.token === p.token);
@@ -390,6 +396,7 @@ function handle(peer, method, p) {
         const s = room.seats[reclaim];
         s.peer = peer;
         s.connected = true;
+        s.avatar = reqAvatar;
         s.disconnect_at = 0;
         let botChanged = false;
         let resumed = [];
@@ -418,7 +425,12 @@ function handle(peer, method, p) {
       if (room.started || room.session) return error(peer, 'started', 'La partida ya ha empezado.');
       if (room.seats.length >= MAX_SEATS) return error(peer, 'full', 'La sala esta llena.');
       const seat = room.seats.length;
-      room.seats.push({ token: crypto.randomUUID(), peer, name: reqName || `Jugador ${seat + 1}`, is_bot: false, connected: true });
+      room.seats.push({
+        token: crypto.randomUUID(), peer,
+        name: reqName || `Jugador ${seat + 1}`,
+        avatar: reqAvatar,
+        is_bot: false, connected: true,
+      });
       send(peer, 'rpc_room_token', { token: room.seats[seat].token, code: room.code, seat });
       room.sync_lobby();
       return;
@@ -667,6 +679,9 @@ function handle(peer, method, p) {
       if (changed) room.broadcast_full_state();
       return;
     }
+    case 'rpc_request_emote':
+      room.broadcast('rpc_sync_emote', { seat, emote: String(p.emote || '').slice(0, 8) });
+      return;
     default: return error(peer, 'unknown', `Metodo desconocido: ${method}`);
   }
 }
