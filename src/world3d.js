@@ -405,6 +405,20 @@ export class World3D {
     this.renderer.shadowMap.enabled = false;
     container.appendChild(this.renderer.domElement);
     this.canvas = this.renderer.domElement;
+    this.context_lost = false;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.context_lost = true;
+    }, false);
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.context_lost = false;
+      try {
+        this.set_scenario(this.scenario);
+        this.set_ring(this.active_color ?? CardColor.RED, this.direction);
+      } catch (err) {
+        console.warn('Error al restaurar el contexto WebGL:', err);
+      }
+    }, false);
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 1.0, 95);
     this.base_pos = new THREE.Vector3(0, CAM_Y, CAM_Z);
@@ -907,6 +921,7 @@ export class World3D {
 
   // ------------------------------------------------------------------ escenario
   set_scenario(id) {
+    const prevScenario = this.scenario;
     const meta = get_scenario(id);
     this.scenario = meta.id;
 
@@ -931,8 +946,8 @@ export class World3D {
     this.dome.visible = planet;
     this.halo.visible = planet;
     this.beams.visible = planet;
-    if (this.scene.background?.dispose) this.scene.background.dispose();
-    if (planet && this.planet_mat.map?.dispose) this.planet_mat.map.dispose();
+    const prevBg = this.scene.background;
+    const prevPlanetMap = this.planet_mat.map;
 
     const w = {
       group: this.group,
@@ -941,18 +956,60 @@ export class World3D {
       aurora: this.aurora, ring: this.ring,
       animated: this.animated,
       sky: (a, b, c, stars) => {
-        if (this.scene.background && this.scene.background.isTexture) this.scene.background.dispose();
-        this.scene.background = make_sky_tex(a, b, c, stars);
+        const nextBg = make_sky_tex(a, b, c, stars);
+        if (this.scene.background && this.scene.background !== prevBg && this.scene.background.isTexture) {
+          this.scene.background.dispose();
+        }
+        this.scene.background = nextBg;
       },
       fog: (hex, near, far) => { this.scene.fog = hex === null ? null : new THREE.Fog(hex, near, far); },
       place: (obj, theta, phi, hOff) => this.place_on_planet(obj, theta, phi, hOff),
       cloud: (x, y, z, s, color) => this._cloud(x, y, z, s, color),
       particles: (...a) => this._particles(...a),
     };
-    build_scenario(meta.id, w);
+    try {
+      build_scenario(meta.id, w);
+    } catch (err) {
+      console.warn(`No se pudo cargar el escenario "${meta.id}":`, err);
+      while (this.group.children.length) {
+        const ch = this.group.children[0];
+        dispose_deep(ch);
+        this.group.remove(ch);
+      }
+      this.animated = [];
+      if (this.particles) {
+        this.scene.remove(this.particles);
+        dispose_deep(this.particles);
+        this.particles = null;
+      }
+      this.particle_mode = 'none';
+      const fallback = get_scenario(prevScenario === meta.id ? DEFAULT_SCENARIO : prevScenario);
+      this.scenario = fallback.id;
+      const fbPlanet = fallback.cat === 'planet';
+      this.dome.visible = fbPlanet;
+      this.halo.visible = fbPlanet;
+      this.beams.visible = fbPlanet;
+      build_scenario(fallback.id, w);
+      if (this.scene.background !== prevBg && prevBg?.isTexture) prevBg.dispose();
+      if (this.planet_mat.map !== prevPlanetMap && prevPlanetMap?.dispose) prevPlanetMap.dispose();
+      if (!fbPlanet && this.planet_mat.map) { this.planet_mat.map = null; this.planet_mat.needsUpdate = true; }
+      this.accent.visible = this.accent.intensity > 0;
+      this.beams.visible = fbPlanet && this.beams_mat.opacity > 0.01;
+      if (fbPlanet) this.planet_mat.needsUpdate = true;
+      this._layout_fans();
+      return fallback;
+    }
+    if (this.scene.background !== prevBg && prevBg?.isTexture) prevBg.dispose();
+    if (planet) {
+      if (this.planet_mat.map !== prevPlanetMap && prevPlanetMap?.dispose) prevPlanetMap.dispose();
+      this.planet_mat.needsUpdate = true;
+    } else if (this.planet_mat.map) {
+      this.planet_mat.map.dispose?.();
+      this.planet_mat.map = null;
+      this.planet_mat.needsUpdate = true;
+    }
     this.accent.visible = this.accent.intensity > 0;
     this.beams.visible = planet && this.beams_mat.opacity > 0.01;
-    if (planet) this.planet_mat.needsUpdate = true;
     const animatedSet = new Set(this.animated);
     this.group.traverse((obj) => {
       if (obj === this.group) return;
@@ -965,29 +1022,38 @@ export class World3D {
     this._kill(this.group);
     this.group.scale.setScalar(0.92);
     this._tween(this.group, this.group.scale, { x: 1, y: 1, z: 1 }, 0.32, Easing.outBack);
-    if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
     return meta;
   }
 
   /** Cambia el estilo de cartas en vivo reciclando la cache compartida sin fugas de GPU. */
   set_card_style(id) {
-    const style = apply_card_style(id);
+    let style;
+    try {
+      style = apply_card_style(id);
+    } catch (err) {
+      console.warn(`No se pudo cargar el estilo de cartas "${id}":`, err);
+      style = apply_card_style(DEFAULT_CARD_STYLE);
+    }
     if (this.card_style === style.id) return style;
     this.card_style = style.id;
     this.highlight_cfg = active_highlight();
 
-    prewarm_card_textures();
-    const bt = back_texture();
-    if (BACK_MAT.map !== bt) { BACK_MAT.map = bt; BACK_MAT.needsUpdate = true; }
-    const ht = highlight_texture();
-    if (HL_PULSE_MAT.map !== ht) { HL_PULSE_MAT.map = ht; HL_PULSE_MAT.needsUpdate = true; }
-    if (HL_HOVER_MAT.map !== ht) { HL_HOVER_MAT.map = ht; HL_HOVER_MAT.needsUpdate = true; }
-    for (const mat of FRONT_MATS.values()) {
-      const cardRef = mat.userData.cardRef;
-      if (cardRef) {
-        const ft = front_texture(cardRef);
-        if (mat.map !== ft) { mat.map = ft; mat.needsUpdate = true; }
+    try {
+      prewarm_card_textures();
+      const bt = back_texture();
+      if (BACK_MAT.map !== bt) { BACK_MAT.map = bt; BACK_MAT.needsUpdate = true; }
+      const ht = highlight_texture();
+      if (HL_PULSE_MAT.map !== ht) { HL_PULSE_MAT.map = ht; HL_PULSE_MAT.needsUpdate = true; }
+      if (HL_HOVER_MAT.map !== ht) { HL_HOVER_MAT.map = ht; HL_HOVER_MAT.needsUpdate = true; }
+      for (const mat of FRONT_MATS.values()) {
+        const cardRef = mat.userData.cardRef;
+        if (cardRef) {
+          const ft = front_texture(cardRef);
+          if (mat.map !== ft) { mat.map = ft; mat.needsUpdate = true; }
+        }
       }
+    } catch (err) {
+      console.warn('Error al actualizar texturas de cartas en set_card_style:', err);
     }
 
     const nHand = this.hand_meshes.length;
@@ -2113,6 +2179,7 @@ export class World3D {
   }
 
   render(dt) {
+    if (this.context_lost) return;
     const now = performance.now();
     this._tick_tweens(dt);
     this._tick_bursts(dt);

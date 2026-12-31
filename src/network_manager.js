@@ -30,6 +30,8 @@ export const MAX_SEATS = 6;
 const RECONNECT_MS = 60000;              // seccion 10.5
 const EMPTY_ROOM_MS = 60000;
 const LOBBY_WAIT_MS = 6000;
+const PEER_GONE_GRACE_MS = 6000;
+const HOST_GONE_GRACE_MS = 10000;
 
 export class NetworkManager {
   /**
@@ -72,6 +74,9 @@ export class NetworkManager {
     this._tx_chain = Promise.resolve();
     this._rx_chain = Promise.resolve();
     this._resync_pending = false;
+    this._drop_timers = new Map();       // id -> timeout para caidas breves de presencia
+    this._host_gone_timer = null;
+    this._host_gone = false;
   }
 
   // --------------------------------------------------------------- apertura
@@ -136,6 +141,9 @@ export class NetworkManager {
       this.transport.leave();
     }
     for (const t of this._timers) clearInterval(t);
+    for (const t of this._drop_timers.values()) clearTimeout(t);
+    this._drop_timers.clear();
+    if (this._host_gone_timer) { clearTimeout(this._host_gone_timer); this._host_gone_timer = null; }
     if (this._lobby_timer) clearTimeout(this._lobby_timer);
     this.transport = null;
   }
@@ -150,18 +158,46 @@ export class NetworkManager {
     for (const id of [...this.peers.keys()]) if (!here.has(id)) this.peers.delete(id);
     if (!this.is_host) {
       // Si el anfitrion desaparece, el humano conectado con el id mas bajo
-      // hereda el papel (seccion 10.5).
-      if (this.host_id && !here.has(this.host_id)) this._maybe_inherit(here);
+      // hereda el papel en el vestibulo; en partida damos margen antes de avisar
+      // para que un tiron breve (p.ej. al cambiar de mapa) no rompa la sala.
+      if (this.host_id && here.has(this.host_id)) {
+        if (this._host_gone_timer) { clearTimeout(this._host_gone_timer); this._host_gone_timer = null; }
+        this._host_gone = false;
+      } else if (this.host_id && !here.has(this.host_id)) {
+        this._maybe_inherit(here);
+      }
       return;
     }
     let changed = false;
     for (const s of this.seats) {
-      const on = s.id ? here.has(s.id) : false;
-      if (s.id && s.connected !== on) {
-        s.connected = on;
-        if (!on) { s.left_at = Date.now(); s.bot = true; }   // un bot cubre el asiento
-        else { s.left_at = 0; s.bot = false; }
-        changed = true;
+      if (!s.id || s.permanent_bot) continue;
+      const on = here.has(s.id);
+      if (on) {
+        const pending = this._drop_timers.get(s.id);
+        if (pending) { clearTimeout(pending); this._drop_timers.delete(s.id); }
+        if (!s.connected) {
+          s.connected = true; s.left_at = 0; s.bot = false;
+          changed = true;
+        }
+      } else if (s.connected) {
+        if (this.started || this.session) {
+          if (!this._drop_timers.has(s.id)) {
+            const seatId = s.id;
+            this._drop_timers.set(seatId, setTimeout(() => {
+              this._drop_timers.delete(seatId);
+              if (this._closed || !this.is_host || this.peers.has(seatId)) return;
+              const target = this.seats.find((x) => x && x.id === seatId);
+              if (!target || !target.connected) return;
+              target.connected = false; target.left_at = Date.now(); target.bot = true;
+              this._apply_bot_seats();
+              this._push_lobby();
+              if (this.started || this.session) this.send_full();
+            }, PEER_GONE_GRACE_MS));
+          }
+        } else {
+          s.connected = false; s.left_at = Date.now(); s.bot = true;
+          changed = true;
+        }
       }
     }
     if (changed) {
@@ -175,9 +211,16 @@ export class NetworkManager {
     // Solo se hereda en el vestibulo: una partida empezada no se puede
     // reconstruir sin el estado privado del anfitrion.
     if (this.started) {
-      if (!this._host_gone) {
-        this._host_gone = true;                    // avisar una vez, no en cada latido
-        this.cb.on_error('Se fue quien creó la sala: la partida no puede seguir. Volved al menú y abrid otra.');
+      if (!this._host_gone && !this._host_gone_timer) {
+        this._host_gone_timer = setTimeout(() => {
+          this._host_gone_timer = null;
+          if (this._closed || this.is_host || !this.started) return;
+          if (this.host_id && this.peers.has(this.host_id)) return;
+          if (!this._host_gone) {
+            this._host_gone = true;
+            this.cb.on_error('Se fue quien creó la sala: la partida no puede seguir. Volved al menú y abrid otra.');
+          }
+        }, HOST_GONE_GRACE_MS);
       }
       return;
     }
@@ -711,6 +754,8 @@ export class NetworkManager {
     if (d.kind === 'leave') {
       const s = this.seats.find((x) => x.id === id);
       if (s) {
+        const pending = this._drop_timers.get(id);
+        if (pending) { clearTimeout(pending); this._drop_timers.delete(id); }
         s.connected = false;
         s.bot = true;
         s.left_at = Date.now();

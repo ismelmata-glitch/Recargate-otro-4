@@ -520,6 +520,33 @@ await test('desconexion en red sincroniza estado de bot inmediatamente a los dem
   eq(clients[0].mirror.is_bot(2), true, 'Bruno ve inmediatamente que Cris paso a bot');
 });
 
+await test('caida breve de presencia (cambio de mapa/tiron) no saca a nadie ni tumba la partida', async () => {
+  const { host, clients, spies } = await room(1);
+  host.start(2);
+  await host.broadcast(host.session.start_round());
+  await tick(30);
+
+  // El anfitrion desaparece brevemente de la lista de presencia y vuelve.
+  const hostList = clients[0].transport.list.slice();
+  clients[0].transport._peers(hostList.filter((p) => p.id !== host.transport.id));
+  await tick(60);
+  clients[0].transport._peers(hostList);
+  await tick(60);
+  eq(clients[0]._host_gone, false, 'no debe marcarse como caido el anfitrion tras un tiron breve');
+  ok(!spies[1].log.errors.some((t) => t.includes('Se fue quien creó la sala')),
+    'no debe avisar que se fue el anfitrion si volvio pronto');
+
+  // El invitado desaparece brevemente de la lista de presencia y vuelve.
+  const guestList = host.transport.list.slice();
+  host.transport._peers(guestList.filter((p) => p.id !== clients[0].transport.id));
+  await tick(60);
+  eq(host.session.bot_seats[1], false, 'no debe pasar a bot de inmediato por un tiron de presencia');
+  host.transport._peers(guestList);
+  await tick(60);
+  eq(host.session.bot_seats[1], false, 'el invitado sigue siendo humano al volver');
+  eq(host.seats[1].connected, true, 'el asiento sigue conectado');
+});
+
 // ============================================================= Informe
 console.log('');
 if (failures.length) { console.log('FALLOS:'); for (const f of failures) console.log('  x ' + f); console.log(''); }

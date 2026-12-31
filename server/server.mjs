@@ -232,7 +232,8 @@ class Room {
 }
 
 function send(peer, method, payload) {
-  if (peer.readyState === 1) peer.send(JSON.stringify({ method, payload }));
+  if (peer.readyState !== 1) return;
+  try { peer.send(JSON.stringify({ method, payload })); } catch { /* socket cerrándose */ }
 }
 function error(peer, code, message) { send(peer, 'rpc_sync_error', { code, message }); }
 
@@ -318,10 +319,18 @@ http_srv.listen(PORT, '0.0.0.0', () => {
 });
 
 wss.on('connection', (peer) => {
+  peer.isAlive = true;
+  peer.on('pong', () => { peer.isAlive = true; });
+  peer.on('error', () => { /* evita caer todo el servidor por un socket roto */ });
   peer.on('message', (raw) => {
+    peer.isAlive = true;
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
-    handle(peer, msg.method, msg.payload || {});
+    if (!msg || typeof msg.method !== 'string') return;
+    try { handle(peer, msg.method, msg.payload || {}); } catch (err) {
+      console.error('[servidor] error en', msg.method, err);
+      error(peer, 'internal', 'No se pudo procesar la acción.');
+    }
   });
   peer.on('close', () => {
     for (const room of rooms.values()) {
@@ -340,6 +349,16 @@ wss.on('connection', (peer) => {
     }
   });
 });
+
+// Latido para que los proxies no corten sockets sanos durante pausas largas.
+const heartbeat = setInterval(() => {
+  for (const peer of wss.clients) {
+    if (peer.isAlive === false) { try { peer.terminate(); } catch {} continue; }
+    peer.isAlive = false;
+    try { peer.ping(); } catch {}
+  }
+}, 25_000);
+wss.on('close', () => clearInterval(heartbeat));
 
 function handle(peer, method, p) {
   // El servidor identifica al emisor por su conexion: nunca confia en un indice del cliente.

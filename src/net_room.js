@@ -159,7 +159,7 @@ class LocalTransport {
   _sweep() {
     let changed = false;
     for (const [id, e] of this._seen) {
-      if (id !== this.id && Date.now() - e.seen > 3500) { this._seen.delete(id); changed = true; }
+      if (id !== this.id && Date.now() - e.seen > 15000) { this._seen.delete(id); changed = true; }
     }
     if (changed) this._push();
   }

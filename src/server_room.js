@@ -163,12 +163,14 @@ export class ServerRoom {
       return false;
     }
     this.ws = ws;
+    if (this.retry) { clearTimeout(this.retry); this.retry = null; }
     ws.onmessage = (e) => {
       let m = null;
       try { m = JSON.parse(e.data); } catch (err) { return; }
       if (m && typeof m.method === 'string') this._on(m.method, m.payload || {});
     };
-    ws.onclose = () => this._dropped();
+    ws.onerror = () => { try { ws.close(); } catch (e) {} };
+    ws.onclose = () => { if (this.ws === ws) this._dropped(); };
     return true;
   }
 
@@ -188,10 +190,12 @@ export class ServerRoom {
   _dropped() {
     if (this.closing) return;
     this.ws = null;
+    if (this.retry) { clearTimeout(this.retry); this.retry = null; }
     if (!this.token) { this.cb.on_error('Se perdió la conexión con el servidor.'); return; }
     this.cb.on_error('Se perdió la conexión. Reintentando…');
     let intentos = 0;
     const probar = async () => {
+      this.retry = null;
       if (this.closing || this.ws) return;
       intentos++;
       if (intentos * 3000 > RECONNECT_MS) {

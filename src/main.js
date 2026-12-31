@@ -1160,21 +1160,28 @@ class Game {
       sub.textContent = w.subtitle;
       b.append(thumb, name, sub);
       b.addEventListener('click', () => {
-        this.set_scenario(w.id);
         $('worlds').classList.remove('open');
+        this.set_scenario(w.id);
       });
       grid.appendChild(b);
     }
   }
 
   set_scenario(id) {
-    const e = this.world.set_scenario(id);
+    let e;
+    try {
+      e = this.world.set_scenario(id);
+    } catch (err) {
+      console.warn('Error al cambiar de escenario:', err);
+      this.hud.toast('No se pudo cargar ese escenario.');
+      return;
+    }
     this.scenario = e.id;
     try { localStorage.setItem('uno3d_escenario', e.id); } catch (err) { /* sin memoria, da igual */ }
     $('set-world-name').textContent = `${e.name} ${e.icon}`;
     this.render_worlds();
     this.render_card_styles();
-    this.audio.scenario();
+    try { this.audio.scenario(); } catch (err) { /* sin audio no pasa nada */ }
     this.hud.flash();
     this.hud.toast(`Escenario: ${e.name} ${e.icon}`);
     // Los rivales se sientan distinto sobre una mesa que sobre un planeta.
@@ -1190,7 +1197,8 @@ class Game {
   sync_table_seat(i) {
     if (!this.session || i === this.me) return;
     const st = this.session.state;
-    const isPartner = st.teams && can_team_mode(st.player_count)
+    if (!st.hands || !st.hands[i]) return;
+    const isPartner = this.me >= 0 && st.teams && can_team_mode(st.player_count)
       && i === partner_of(this.me, st.player_count) && !st.eliminated[i];
     this.world.sync_opponent(i, isPartner ? st.hands[i] : st.hands[i].length);
   }
@@ -1326,7 +1334,14 @@ class Game {
       this.hud.toast('Solo quien creó la sala puede cambiar el estilo de cartas.');
       return null;
     }
-    const cs = this.world.set_card_style(id);
+    let cs;
+    try {
+      cs = this.world.set_card_style(id);
+    } catch (err) {
+      console.warn('Error al cambiar estilo de cartas:', err);
+      this.hud.toast('No se pudo aplicar ese estilo de cartas.');
+      return null;
+    }
     this.card_style = cs.id;
     if (!from_remote) {
       this.local_card_style = cs.id;
@@ -1336,7 +1351,7 @@ class Game {
     this.sync_card_style_ui();
     this.render_card_styles();
     if (!silent) {
-      this.audio.card_hit();
+      try { this.audio.card_hit(); } catch (err) {}
       this.hud.toast(`Cartas: ${cs.name} ${cs.icon}`);
     }
     return cs;
