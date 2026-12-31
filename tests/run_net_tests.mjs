@@ -459,6 +459,8 @@ await test('relevo AFK con todos los bots jugando permite volver con resume_play
   host.session.state.current = 1;
   host.session.state.phase = Phase.PLAYING;
   host.session.state.has_drawn = false;
+  host.session.state.pending_draw = 0;
+  host.session.state.pending_draw_value = 0;
   host.session._rearm();
   const antes = host.session.state.hands[1].length;
   clients[0].send_intent('draw', {});

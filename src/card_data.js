@@ -65,6 +65,7 @@ export class CardData {
 
   get is_wild() { return WILD_TYPES.has(this.type); }
   get is_number() { return this.type === CardType.NUMBER; }
+  get is_action() { return !this.is_number && !this.is_wild; }
   get is_draw() { return this.draw_value > 0; }
   get color_name() { return COLOR_NAMES[this.color]; }
 

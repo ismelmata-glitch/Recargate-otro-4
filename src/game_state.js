@@ -73,6 +73,11 @@ export class GameState {
     this.winner = -1;
     this.turn_count = 0;
     this.total_cards = 0;          // invariante: deck+discard+manos
+
+    // Fair RNG / PRD / catch-up / balanceo por historial de sesion
+    this.dry_draws = Array.from({ length: player_count }, () => 0);
+    this.draw_streak = Array.from({ length: player_count }, () => 0);
+    this.session_wins = Array.from({ length: player_count }, () => 0);
   }
 
   hand(p) { return this.hands[p]; }

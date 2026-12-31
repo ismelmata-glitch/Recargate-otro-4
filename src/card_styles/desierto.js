@@ -22,51 +22,64 @@ export default create_themed_style({
   badge: 'Planeta',
   icon: '🏜️',
   name: 'Desierto Dorado',
-  subtitle: 'Pirámides y oasis (Terracota, Turquesa, Esmeralda, Ámbar)',
-  thumb: 'linear-gradient(145deg,#dc2626 0%,#0891b2 38%,#15803d 70%,#f59e0b 100%)',
+  subtitle: 'Pirámides y oasis en tonos vivos',
+  thumb: 'linear-gradient(145deg,#dc2626 0%,#0a7ecc 36%,#199443 68%,#f7c400 100%)',
   colors: {
-    [CardColor.RED]: '#dc2626',
-    [CardColor.BLUE]: '#0891b2',
-    [CardColor.GREEN]: '#15803d',
-    [CardColor.YELLOW]: '#f59e0b',
+    [CardColor.RED]: '#e52222',
+    [CardColor.BLUE]: '#0a7ecc',
+    [CardColor.GREEN]: '#16a34a',
+    [CardColor.YELLOW]: '#f7c400',
     [CardColor.WILD]: '#3a220d',
   },
-  colorNames: ['Terracota', 'Turquesa', 'Esmeralda', 'Ámbar'],
+  colorNames: ['Rojo', 'Azul', 'Verde', 'Amarillo'],
   highlight: { mode: 'pyramid_crest', color: '#ea580c', accent: '#fde047', lift: 0.21, pulseSpeed: 4.0 },
   outerBg: '#ffffff',
   backBg: '#2e1a09',
-  rimStroke: '#d97706',
+  rimStroke: '#cbd5e1',
   ovalFill: '#ffffff',
-  ovalStroke: '#f59e0b',
+  ovalStroke: '#ffffff',
   ovalStrokeWidth: 8,
   backOvalFill: '#b45309',
-  backOvalStroke: '#facc15',
+  backOvalStroke: '#fde68a',
   backOvalWidth: 12,
   backUnoFill: '#ffffff',
   backUnoStroke: '#2e1a09',
-  discardCardFill: '#ffffff',
-  discardCardStroke: '#3a220d',
-  discardOvalStroke: '#fde68a',
 
   draw_bg(g, { W, H, isBack }) {
     g.save();
-    g.fillStyle = isBack ? 'rgba(250,204,21,0.14)' : 'rgba(255,255,255,0.22)';
+    // Rayos solares muy limpios en blanco puro (sin veladura naranja ni marrón)
+    g.fillStyle = isBack ? 'rgba(250,204,21,0.14)' : 'rgba(255,255,255,0.14)';
     for (let i = -2; i <= 2; i++) {
       g.beginPath();
       g.moveTo(W * 0.5, -20);
-      g.lineTo(W * (0.5 + i * 0.28) - 42, H);
-      g.lineTo(W * (0.5 + i * 0.28) + 42, H);
+      g.lineTo(W * (0.5 + i * 0.28) - 36, H);
+      g.lineTo(W * (0.5 + i * 0.28) + 36, H);
       g.closePath();
       g.fill();
     }
-    // Dunas bien contrastadas en la base
-    g.fillStyle = isBack ? 'rgba(217,119,6,0.34)' : 'rgba(120,53,15,0.12)';
+    // Dunas nítidas y limpias en la base (blanco translúcido, cero tinte sucio)
+    g.fillStyle = isBack ? 'rgba(250,204,21,0.22)' : 'rgba(255,255,255,0.18)';
     g.beginPath();
-    g.moveTo(0, H * 0.72);
-    g.quadraticCurveTo(W * 0.3, H * 0.62, W * 0.65, H * 0.73);
-    g.quadraticCurveTo(W * 0.86, H * 0.78, W, H * 0.7);
+    g.moveTo(0, H * 0.74);
+    g.quadraticCurveTo(W * 0.3, H * 0.65, W * 0.65, H * 0.74);
+    g.quadraticCurveTo(W * 0.86, H * 0.79, W, H * 0.71);
     g.lineTo(W, H);
     g.lineTo(0, H);
+    g.closePath();
+    g.fill();
+
+    // Siluetas de pirámides limpias sobre las dunas
+    g.fillStyle = isBack ? 'rgba(254,240,138,0.18)' : 'rgba(255,255,255,0.22)';
+    g.beginPath();
+    g.moveTo(W * 0.22, H * 0.7);
+    g.lineTo(W * 0.34, H * 0.84);
+    g.lineTo(W * 0.1, H * 0.84);
+    g.closePath();
+    g.fill();
+    g.beginPath();
+    g.moveTo(W * 0.76, H * 0.72);
+    g.lineTo(W * 0.9, H * 0.86);
+    g.lineTo(W * 0.62, H * 0.86);
     g.closePath();
     g.fill();
     g.restore();
@@ -87,7 +100,7 @@ export default create_themed_style({
   },
 
   draw_frame(g, { W, H, isBack }) {
-    const col = isBack ? 'rgba(250,204,21,0.72)' : 'rgba(255,255,255,0.72)';
+    const col = isBack ? 'rgba(250,204,21,0.72)' : 'rgba(255,255,255,0.82)';
     draw_pyramid_icon(g, W - 74, 74, col);
     draw_pyramid_icon(g, 74, H - 74, col);
   },

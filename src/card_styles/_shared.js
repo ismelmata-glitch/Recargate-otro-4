@@ -468,10 +468,11 @@ function draw_stack_card(g, cx, cy, cardFill, cardStroke) {
 
 function draw_discard_all_core(g, hex, opts) {
   const W = CARD_TEX_W, H = CARD_TEX_H;
-  const cardFill = opts.discardCardFill || '#ffffff';
-  const cardStroke = opts.discardCardStroke || '#111111';
-  const arrowColor = opts.discardArrowColor || cardStroke;
-  const ovalStroke = opts.discardOvalStroke || '#ffffff';
+  const dark = !!opts.darkOval;
+  const cardFill = dark ? '#111827' : '#ffffff';
+  const cardStroke = dark ? '#ffffff' : '#111111';
+  const arrowColor = dark ? '#ffffff' : '#111111';
+  const ovalStroke = '#ffffff';
 
   g.save();
   g.translate(W / 2, H / 2);

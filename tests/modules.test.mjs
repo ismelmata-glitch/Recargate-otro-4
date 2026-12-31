@@ -62,9 +62,9 @@ test('estilos de cartas por escenario mas especiales registrados y conmutables',
   }
   assert.equal(highlightModes.size, 22, 'Cada estilo de carta debe tener su propio modo de resaltado');
   set_card_style('dorado');
-  assert.deepEqual([...FACE_NAMES], ['Rubí', 'Zafiro', 'Esmeralda', 'Amatista']);
+  assert.deepEqual([...FACE_NAMES], ['Rojo', 'Azul', 'Verde', 'Amarillo']);
   set_card_style('alfombra');
-  assert.deepEqual([...FACE_NAMES], ['Magenta', 'Turquesa', 'Lima', 'Naranja']);
+  assert.deepEqual([...FACE_NAMES], ['Rojo', 'Azul', 'Verde', 'Amarillo']);
   set_card_style(DEFAULT_CARD_STYLE);
   assert.equal(FACE_HEX[CardColor.RED], '#e52521');
   assert.deepEqual([...FACE_NAMES], ['Rojo', 'Azul', 'Verde', 'Amarillo']);

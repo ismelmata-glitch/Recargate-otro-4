@@ -1,33 +1,33 @@
 // Estilo de cartas: Edición Real (Dorada).
 //
-// Terciopelo joya (Rubí, Zafiro, Esmeralda y Amatista) sobre blanco puro con oro real.
+// Joyas puras de colores vivos enmarcadas en oro metálico brillante sobre blanco limpio.
 import { CardColor, CardType } from '../card_data.js';
 import { CARD_TEX_W as W, CARD_TEX_H as H, CARD_FONT as FONT, rounded_rect as rounded } from './_shared.js';
 
 const COLORS = Object.freeze({
-  [CardColor.RED]: '#e11d48',
-  [CardColor.BLUE]: '#2563eb',
-  [CardColor.GREEN]: '#059669',
-  [CardColor.YELLOW]: '#8b5cf6',
-  [CardColor.WILD]: '#241447',
+  [CardColor.RED]: '#e01b24',
+  [CardColor.BLUE]: '#0068e6',
+  [CardColor.GREEN]: '#0fa846',
+  [CardColor.YELLOW]: '#ffcf00',
+  [CardColor.WILD]: '#17102e',
 });
 
-const COLOR_NAMES = Object.freeze(['Rubí', 'Zafiro', 'Esmeralda', 'Amatista']);
+const COLOR_NAMES = Object.freeze(['Rojo', 'Azul', 'Verde', 'Amarillo']);
 
 function gold_gradient(g) {
   const gr = g.createLinearGradient(0, 0, W, H);
-  gr.addColorStop(0, '#fef9c3');
-  gr.addColorStop(0.35, '#eab308');
-  gr.addColorStop(0.7, '#facc15');
-  gr.addColorStop(1, '#a16207');
+  gr.addColorStop(0, '#fff9d6');
+  gr.addColorStop(0.28, '#ffd43b');
+  gr.addColorStop(0.54, '#f59e0b');
+  gr.addColorStop(0.78, '#fff1a8');
+  gr.addColorStop(1, '#d97706');
   return gr;
 }
 
-function draw_crown(g, cx, cy, s, col) {
+function draw_crown(g, cx, cy, s, col, strokeCol) {
   g.save();
   g.translate(cx, cy);
   g.scale(s, s);
-  g.fillStyle = col;
   g.beginPath();
   g.moveTo(-28, 16);
   g.lineTo(-34, -14);
@@ -37,29 +37,62 @@ function draw_crown(g, cx, cy, s, col) {
   g.lineTo(34, -14);
   g.lineTo(28, 16);
   g.closePath();
+  if (strokeCol) {
+    g.lineWidth = 6;
+    g.lineJoin = 'round';
+    g.strokeStyle = strokeCol;
+    g.stroke();
+  }
+  g.fillStyle = col;
   g.fill();
   g.restore();
 }
 
-function draw_royal_bg(g, baseCol) {
-  const gr = g.createRadialGradient(W * 0.45, H * 0.4, 40, W / 2, H / 2, H * 0.65);
-  gr.addColorStop(0, baseCol);
-  gr.addColorStop(1, '#1e1b4b');
+function draw_royal_bg(g, baseCol, isDark) {
+  // Color joya 100% puro y vivo, SIN recubrimiento amarillento ni marrón
   g.fillStyle = baseCol;
   g.fillRect(0, 0, W, H);
-  g.globalAlpha = 0.14;
-  g.fillStyle = gr;
-  g.fillRect(0, 0, W, H);
-  g.globalAlpha = 1;
 
+  if (isDark) {
+    const bg = g.createRadialGradient(W / 2, H / 2, 24, W / 2, H / 2, 430);
+    bg.addColorStop(0, '#2e1d5c');
+    bg.addColorStop(1, '#120b24');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, W, H);
+  } else {
+    // Sutil destello blanco puro superior para dar brillo de esmalte joya
+    const sheen = g.createRadialGradient(W * 0.34, H * 0.24, 10, W * 0.34, H * 0.24, 340);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.16)');
+    sheen.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = sheen;
+    g.fillRect(0, 0, W, H);
+  }
+
+  // Doble filigrana real limpia
   const gold = gold_gradient(g);
-  g.strokeStyle = gold;
-  g.lineWidth = 10;
+  g.save();
+  g.strokeStyle = isDark ? gold : 'rgba(255,255,255,0.68)';
+  g.lineWidth = 7;
   rounded(g, 34, 34, W - 68, H - 68, 34);
   g.stroke();
-  g.lineWidth = 3;
+  g.strokeStyle = isDark ? 'rgba(255,241,168,0.45)' : 'rgba(255,255,255,0.34)';
+  g.lineWidth = 2.5;
   rounded(g, 48, 48, W - 96, H - 96, 26);
   g.stroke();
+  g.restore();
+}
+
+function draw_royal_outer_frame(g) {
+  g.save();
+  g.strokeStyle = gold_gradient(g);
+  g.lineWidth = 14;
+  rounded(g, 7, 7, W - 14, H - 14, 58);
+  g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.6)';
+  g.lineWidth = 2;
+  rounded(g, 13, 13, W - 26, H - 26, 52);
+  g.stroke();
+  g.restore();
 }
 
 function draw_discard_corner(g, x, y, rot) {
@@ -79,19 +112,19 @@ function draw_discard_corner(g, x, y, rot) {
     rounded(g, -22, -32, 44, 64, 7);
     g.fillStyle = '#ffffff';
     g.fill();
-    g.lineWidth = 4;
-    g.strokeStyle = '#ca8a04';
+    g.lineWidth = 4.2;
+    g.strokeStyle = '#111118';
     g.stroke();
     g.restore();
   }
-  g.strokeStyle = '#fde047';
-  g.lineWidth = 7;
+  g.strokeStyle = '#111118';
+  g.lineWidth = 7.2;
   g.lineCap = 'round';
   g.beginPath();
   g.moveTo(-36, 18);
   g.quadraticCurveTo(4, -22, 48, -4);
   g.stroke();
-  g.fillStyle = '#fde047';
+  g.fillStyle = '#111118';
   g.beginPath();
   g.moveTo(62, 4);
   g.lineTo(39, -15);
@@ -116,22 +149,30 @@ function draw_stack_card(g, cx, cy) {
   g.fillStyle = '#ffffff';
   g.fill();
   g.lineWidth = 8.5;
-  g.strokeStyle = '#ca8a04';
+  g.strokeStyle = '#111118';
   g.lineJoin = 'round';
   g.stroke();
 }
 
 function draw_discard_all_face(g, colHex) {
-  draw_royal_bg(g, colHex);
+  draw_royal_bg(g, colHex, false);
 
+  // Óvalo central blanco puro y bordes limpios
   g.save();
   g.translate(W / 2, H / 2);
   g.rotate(-0.36);
-  g.lineWidth = 18;
-  g.strokeStyle = gold_gradient(g);
+  g.lineWidth = 20;
+  g.strokeStyle = '#ffffff';
   g.beginPath();
-  g.ellipse(0, 0, 182, 278, 0, 0, Math.PI * 2);
+  g.ellipse(0, 0, 184, 282, 0, 0, Math.PI * 2);
   g.stroke();
+  g.restore();
+
+  g.save();
+  g.fillStyle = 'rgba(0,0,0,0.16)';
+  g.beginPath();
+  g.ellipse(186, 560, 108, 42, 0, 0, Math.PI * 2);
+  g.fill();
   g.restore();
 
   for (let i = 0; i < 4; i++) {
@@ -151,21 +192,21 @@ function draw_discard_all_face(g, colHex) {
     rounded(g, -48, -72, 96, 144, 12);
     g.fillStyle = '#ffffff';
     g.fill();
-    g.lineWidth = 8.5;
-    g.strokeStyle = '#ca8a04';
+    g.lineWidth = 9;
+    g.strokeStyle = '#111118';
     g.stroke();
     g.restore();
   }
 
   g.save();
-  g.strokeStyle = '#fde047';
-  g.lineWidth = 11;
+  g.strokeStyle = '#111118';
+  g.lineWidth = 11.5;
   g.lineCap = 'round';
   g.beginPath();
   g.moveTo(328, 326);
   g.quadraticCurveTo(334, 428, 250, 448);
   g.stroke();
-  g.fillStyle = '#fde047';
+  g.fillStyle = '#111118';
   g.beginPath();
   g.moveTo(222, 452);
   g.lineTo(260, 428);
@@ -185,28 +226,28 @@ export default {
   badge: 'Especial',
   icon: '👑',
   name: 'Edición Real',
-  subtitle: 'Joyas reales (Rubí, Zafiro, Esmeralda, Amatista)',
-  thumb: 'linear-gradient(145deg,#be123c 0%,#1d4ed8 38%,#047857 70%,#7c3aed 100%)',
+  subtitle: 'Joyas puras con marco de oro',
+  thumb: 'linear-gradient(145deg,#e01b24 0%,#0068e6 36%,#0fa846 68%,#ffcf00 100%)',
   colors: COLORS,
   colorNames: COLOR_NAMES,
-  highlight: Object.freeze({ mode: 'royal_crown', color: '#f59e0b', accent: '#fde047', lift: 0.21, pulseSpeed: 3.8 }),
+  highlight: Object.freeze({ mode: 'royal_crown', color: '#fbbf24', accent: '#ffffff', lift: 0.21, pulseSpeed: 3.8 }),
 
   draw_back(g) {
     g.fillStyle = '#ffffff';
     g.fillRect(0, 0, W, H);
     g.save();
-    rounded(g, 20, 20, W - 40, H - 40, 42);
+    rounded(g, 22, 22, W - 44, H - 44, 40);
     g.clip();
-    draw_royal_bg(g, '#1b1035');
+    draw_royal_bg(g, '#17102e', true);
 
     const gold = gold_gradient(g);
-    draw_crown(g, W / 2, 132, 1.4, 'rgba(250,204,21,0.34)');
-    draw_crown(g, W / 2, H - 132, 1.4, 'rgba(250,204,21,0.34)');
+    draw_crown(g, W / 2, 126, 1.35, 'rgba(255,212,59,0.42)', null);
+    draw_crown(g, W / 2, H - 126, 1.35, 'rgba(255,212,59,0.42)', null);
 
     g.save();
     g.translate(W / 2, H / 2);
     g.rotate(-0.42);
-    g.fillStyle = '#9f1239';
+    g.fillStyle = '#be123c';
     g.beginPath();
     g.ellipse(0, 0, 188, 286, 0, 0, Math.PI * 2);
     g.fill();
@@ -218,17 +259,14 @@ export default {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.lineWidth = 20;
-    g.strokeStyle = '#140826';
+    g.strokeStyle = '#120820';
     g.strokeText('UNO', 0, 6);
     g.fillStyle = '#ffffff';
     g.fillText('UNO', 0, 6);
     g.restore();
     g.restore();
 
-    g.strokeStyle = '#ca8a04';
-    g.lineWidth = 10;
-    rounded(g, 5, 5, W - 10, H - 10, 60);
-    g.stroke();
+    draw_royal_outer_frame(g);
   },
 
   draw_front(g, card, m) {
@@ -236,22 +274,19 @@ export default {
     g.fillStyle = '#ffffff';
     g.fillRect(0, 0, W, H);
     g.save();
-    rounded(g, 20, 20, W - 40, H - 40, 42);
+    rounded(g, 22, 22, W - 44, H - 44, 40);
     g.clip();
 
     if (card.type === CardType.DISCARD_ALL && !wild) {
       draw_discard_all_face(g, COLORS[card.color]);
       g.restore();
-      g.strokeStyle = '#ca8a04';
-      g.lineWidth = 10;
-      rounded(g, 5, 5, W - 10, H - 10, 60);
-      g.stroke();
+      draw_royal_outer_frame(g);
       return;
     }
 
     const gold = gold_gradient(g);
     if (wild) {
-      draw_royal_bg(g, '#1b1035');
+      draw_royal_bg(g, '#17102e', true);
       g.save();
       g.translate(W / 2, H / 2);
       g.rotate(-0.38);
@@ -275,7 +310,7 @@ export default {
       g.stroke();
       g.restore();
     } else {
-      draw_royal_bg(g, COLORS[card.color]);
+      draw_royal_bg(g, COLORS[card.color], false);
       g.save();
       g.translate(W / 2, H / 2);
       g.rotate(-0.38);
@@ -283,14 +318,14 @@ export default {
       g.beginPath();
       g.ellipse(0, 0, 174, 266, 0, 0, Math.PI * 2);
       g.fill();
-      g.lineWidth = 12;
+      g.lineWidth = 10;
       g.strokeStyle = gold;
       g.stroke();
       g.restore();
     }
 
-    draw_crown(g, W - 76, 76, 0.72, 'rgba(250,204,21,0.85)');
-    draw_crown(g, 76, H - 76, 0.72, 'rgba(250,204,21,0.85)');
+    draw_crown(g, W - 78, 78, 0.72, '#ffffff', 'rgba(17,17,24,0.45)');
+    draw_crown(g, 78, H - 78, 0.72, '#ffffff', 'rgba(17,17,24,0.45)');
 
     const size = m.big.length >= 3 ? 150 : (m.big.length === 2 ? 212 : 264);
     const dy = m.small ? -26 : 12;
@@ -330,9 +365,6 @@ export default {
     g.restore();
 
     g.restore();
-    g.strokeStyle = '#ca8a04';
-    g.lineWidth = 10;
-    rounded(g, 5, 5, W - 10, H - 10, 60);
-    g.stroke();
+    draw_royal_outer_frame(g);
   },
 };

@@ -9,16 +9,16 @@ export default create_themed_style({
   badge: 'Horizonte',
   icon: '🌅',
   name: 'Atardecer Synthwave',
-  subtitle: 'Sol ochentero y autopista magenta',
-  thumb: 'linear-gradient(180deg,#120428 0%,#c026d3 52%,#22d3ee 100%)',
+  subtitle: 'Sol ochentero y neón vibrante',
+  thumb: 'linear-gradient(145deg,#ff2638 0%,#0080ff 36%,#0fd15a 68%,#ffe200 100%)',
   colors: {
-    [CardColor.RED]: '#ec4899',
-    [CardColor.BLUE]: '#2563eb',
-    [CardColor.GREEN]: '#10b981',
-    [CardColor.YELLOW]: '#22d3ee',
+    [CardColor.RED]: '#ff2638',
+    [CardColor.BLUE]: '#0080ff',
+    [CardColor.GREEN]: '#0fd15a',
+    [CardColor.YELLOW]: '#ffe200',
     [CardColor.WILD]: '#120428',
   },
-  colorNames: ['Magenta', 'Cian', 'Láser', 'Neón'],
+  colorNames: ['Rojo', 'Azul', 'Verde', 'Amarillo'],
   highlight: { mode: 'cyber_laser', color: '#22d3ee', accent: '#f472b6', lift: 0.22, pulseSpeed: 4.6 },
   outerBg: '#581c87',
   backBg: '#120428',
@@ -28,7 +28,7 @@ export default create_themed_style({
   ovalFill: 'rgba(18,4,40,0.88)',
   ovalStroke: (hex) => hex,
   ovalStrokeWidth: 14,
-  wildCenterTint: 'rgba(18,4,40,0.52)',
+  wildCenterTint: 'rgba(18,4,40,0.48)',
   wildOvalStroke: '#22d3ee',
   textStroke: '#070212',
   cornerStroke: '#070212',
@@ -45,7 +45,7 @@ export default create_themed_style({
   draw_bg(g, { hex, wild, W, H, isBack }) {
     const bg = g.createLinearGradient(0, 0, W, H);
     bg.addColorStop(0, isBack || wild ? '#c026d3' : hex);
-    bg.addColorStop(1, '#120428');
+    bg.addColorStop(1, isBack || wild ? '#120428' : 'rgba(18,4,40,0.18)');
     g.fillStyle = bg;
     g.fillRect(0, 0, W, H);
 

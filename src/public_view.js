@@ -61,6 +61,8 @@ export function public_state(session) {
     actor_kind: session.actor_kind,
     timer: session.timer,
     timer_total: session.timer_total,
+    match_timer: (typeof session.match_timer === 'number' && Number.isFinite(session.match_timer)) ? session.match_timer : -1,
+    match_timer_total: Number(session.match_timer_total) || 0,
     bots: session.bot_seats.map((b) => !!b),
     afk: Array.isArray(session.afk_seats) ? session.afk_seats.map((b) => !!b) : [],
   };
@@ -116,7 +118,9 @@ export class MirrorSession {
     this.actor = -1;
     this.actor_kind = '';
     this.timer = -1;
-    this.timer_total = 20;
+    this.timer_total = 10;
+    this.match_timer = -1;
+    this.match_timer_total = 0;
     this.bots = [];
     this.afk = [];
     this.paused = false;
@@ -130,7 +134,12 @@ export class MirrorSession {
   set_paused(v) { this.paused = !!v; }
   /** El reloj lo manda el anfitrion; aqui solo se interpola entre avisos. */
   tick(delta) {
-    if (!this.paused && this.timer > 0) this.timer = Math.max(0, this.timer - delta);
+    if (!this.paused) {
+      if (this.timer > 0) this.timer = Math.max(0, this.timer - delta);
+      if (this.match_timer > 0 && this.state.phase !== Phase.GAME_OVER && this.state.phase !== Phase.LOBBY) {
+        this.match_timer = Math.max(0, this.match_timer - delta);
+      }
+    }
     return [];
   }
 
@@ -199,7 +208,9 @@ export class MirrorSession {
     this.actor = Number.isInteger(p.actor) ? p.actor : -1;
     this.actor_kind = typeof p.actor_kind === 'string' ? p.actor_kind : '';
     this.timer = Number(p.timer);
-    this.timer_total = Number(p.timer_total) || 20;
+    this.timer_total = Number(p.timer_total) || 10;
+    this.match_timer = (typeof p.match_timer === 'number' && Number.isFinite(p.match_timer)) ? p.match_timer : -1;
+    this.match_timer_total = Number(p.match_timer_total) || 0;
     this.bots = Array.isArray(p.bots) ? p.bots.map((b) => !!b) : [];
     this.afk = Array.isArray(p.afk) ? p.afk.map((b) => !!b) : [];
   }

@@ -10,8 +10,8 @@ import { CARD_TEX_W as W, CARD_TEX_H as H, CARD_FONT as FONT, rounded_rect as ro
 const COLORS = Object.freeze({
   [CardColor.RED]: '#e52521',
   [CardColor.BLUE]: '#0077cc',
-  [CardColor.GREEN]: '#25a244',
-  [CardColor.YELLOW]: '#f5c400',
+  [CardColor.GREEN]: '#16b042',
+  [CardColor.YELLOW]: '#f7c600',
   [CardColor.WILD]: '#14151a',
 });
 
@@ -150,7 +150,7 @@ export default {
   icon: '🌴',
   name: 'Isla Clásica',
   subtitle: 'Diseño tradicional vibrante',
-  thumb: 'linear-gradient(145deg,#e52521 0%,#0077cc 38%,#25a244 70%,#f5c400 100%)',
+  thumb: 'linear-gradient(145deg,#e52521 0%,#0077cc 36%,#1ea841 68%,#f7c600 100%)',
   colors: COLORS,
   highlight: Object.freeze({ mode: 'sunburst', color: '#f59e0b', accent: '#fef08a', lift: 0.21, pulseSpeed: 4.0 }),
 

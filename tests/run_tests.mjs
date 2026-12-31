@@ -947,28 +947,100 @@ test('reparto dinamico y divertido: jugadores reciben cartas especiales y varied
   }
 });
 
-test('regla turn_time: admite modo normal sin limite (0), 5s, 7s, 10s y personalizado en minutos', () => {
+test('regla match_time: duracion de la partida en minutos sin alterar el reloj por turno', () => {
   const c = RuleSettings.classic();
-  eq(c.turn_time, 0, 'modo normal por defecto sin limite de tiempo');
-  for (const t of [0, 5, 7, 10, 60, 120, 300]) {
-    const dict = { ...c.to_dict(), turn_time: t };
-    const parsed = RuleSettings.from_dict(dict);
-    eq(parsed.turn_time, t, `turn_time ${t} preservado`);
+  eq(c.match_time, 0, 'modo normal por defecto sin limite de partida');
+  for (const m of [0, 1, 5, 7, 10, 15, 60, 120]) {
+    const parsed = RuleSettings.from_dict({ ...c.to_dict(), match_time: m });
+    eq(parsed.match_time, m, `match_time ${m} min preservado`);
   }
-  const s0 = new GameSession({ player_count: 2, rules: RuleSettings.from_dict({ turn_time: 0 }), seed: 12 });
+  eq(RuleSettings.from_dict({ match_time: -3 }).match_time, 0, 'valor negativo rechazado');
+  eq(RuleSettings.from_dict({ match_time: 999 }).match_time, 0, 'valor fuera de rango rechazado');
+  eq(RuleSettings.from_dict({ match_time: 2.5 }).match_time, 0, 'valor no entero rechazado');
+
+  // El reloj de turno de cada jugador es de 10s independientemente de match_time.
+  const s0 = new GameSession({ player_count: 2, rules: RuleSettings.from_dict({ match_time: 0 }), seed: 12, bot_seats: [false, false] });
   s0.start_round();
-  eq(s0.timer, -1, 'sin temporizador en modo normal');
-  eq(s0.timer_total, 0);
+  eq(s0.match_timer, -1, 'sin reloj global en modo normal');
+  eq(s0.timer, 10, 'reloj por turno en 10s');
 
-  const s7 = new GameSession({ player_count: 2, rules: RuleSettings.from_dict({ turn_time: 7 }), seed: 12 });
-  s7.start_round();
-  eq(s7.timer, 7, 'temporizador de 7 segundos activo');
-  eq(s7.timer_total, 7);
+  const s5 = new GameSession({ player_count: 2, rules: RuleSettings.from_dict({ match_time: 5, win_points: 500 }), seed: 12, bot_seats: [false, false] });
+  s5.start_round();
+  eq(s5.match_timer, 300, 'temporizador global de 5 minutos = 300s');
+  eq(s5.match_timer_total, 300);
+  eq(s5.timer, 10, 'reloj por turno sigue siendo 10s');
 
-  const sMin = new GameSession({ player_count: 2, rules: RuleSettings.from_dict({ turn_time: 120 }), seed: 12 });
-  sMin.start_round();
-  eq(sMin.timer, 120, 'temporizador de 2 minutos activo');
-  eq(sMin.timer_total, 120);
+  // El reloj global corre de forma continua sin detenerse entre ticks.
+  s5.tick(10);
+  eq(s5.match_timer, 290, 'descuenta 10s continuos');
+
+  // Al llegar a 0 se publica correctamente en public_state.
+  const pub = public_state(s5);
+  eq(pub.match_timer, 290, 'public_state incluye match_timer');
+  eq(pub.match_timer_total, 300, 'public_state incluye match_timer_total');
+});
+
+test('match_timeout: gana quien tiene menos puntos en la mano (individual y parejas)', () => {
+  // Individual: jugador 0 tiene 50 (comodin), jugador 1 tiene 3, jugador 2 tiene 20 (salto). Gana 1.
+  const r = RuleSettings.classic();
+  r.match_time = 5;
+  r.win_points = 500;
+  const s = new GameSession({ player_count: 3, rules: r, seed: 42, bot_seats: [false, false, false] });
+  s.start_round();
+  s.state.hands = [
+    [mkCard(CardColor.WILD, CardType.WILD, -1, 'w0')],
+    [mkCard(R, CardType.NUMBER, 3, 'n1')],
+    [mkCard(B, CardType.SKIP, -1, 'sk2')],
+  ];
+  s.match_timer = 1;
+  const ev = s.tick(2);
+  ok(ev.some((e) => e.type === 'match_timeout'), 'emite match_timeout');
+  const ro = ev.find((e) => e.type === 'round_over');
+  const go = ev.find((e) => e.type === 'game_over');
+  ok(ro && go, 'termina inmediatamente la partida completa incluso con win_points=500');
+  eq(s.phase, Phase.GAME_OVER);
+  eq(ro.reason, 'match_timeout');
+  eq(ro.winner, 1, 'gana el jugador con menos puntos en la mano');
+  eq(ro.hand_points[0], 50);
+  eq(ro.hand_points[1], 3);
+  eq(ro.hand_points[2], 20);
+  eq(s.match_timer, 0, 'temporizador queda en 0');
+
+  // Parejas (4 jugadores: equipo 0 = asientos 0 y 2, equipo 1 = asientos 1 y 3).
+  // Asiento 2 tiene menos puntos (1), asi que gana el equipo 0 (0 + 2).
+  const sTeam = new GameSession({ player_count: 4, rules: r, seed: 42, bot_seats: [false, false, false, false], teams: true });
+  sTeam.start_round();
+  sTeam.state.hands = [
+    [mkCard(CardColor.WILD, CardType.WILD, -1, 'wt0')], // 50
+    [mkCard(R, CardType.NUMBER, 7, 'nt1')],             // 7
+    [mkCard(G, CardType.NUMBER, 1, 'nt2')],             // 1 -> menor mano!
+    [mkCard(B, CardType.NUMBER, 9, 'nt3')],             // 9
+  ];
+  sTeam.match_timer = 0.5;
+  const evT = sTeam.tick(1);
+  const roT = evT.find((e) => e.type === 'round_over');
+  ok(roT && roT.teams === true, 'modo parejas preservado');
+  eq(roT.winner, 2, 'jugador 2 tiene la mano mas baja');
+  eq(roT.winner_team, team_of(2, 4), 'gana el equipo del jugador con menos puntos');
+  eq(JSON.stringify(roT.team_members.slice().sort()), JSON.stringify([0, 2]), 'ambos integrantes del equipo ganan');
+
+  // Desempate por cantidad de cartas cuando empatan en puntos (9 vs 4+5).
+  const sTie = new GameSession({ player_count: 2, rules: r, seed: 42, bot_seats: [false, false] });
+  sTie.start_round();
+  sTie.state.hands = [
+    [mkCard(R, CardType.NUMBER, 4, 'ta'), mkCard(B, CardType.NUMBER, 5, 'tb')], // 9 pts, 2 cartas
+    [mkCard(G, CardType.NUMBER, 9, 'tc')],                                      // 9 pts, 1 carta
+  ];
+  sTie.match_timer = 0.1;
+  const evTie = sTie.tick(1);
+  eq(evTie.find((e) => e.type === 'round_over').winner, 1, 'desempate por menos cartas');
+
+  // Si un jugador ya gano antes de que acabe el tiempo, match_timer no vuelve a disparar timeout.
+  const sDone = new GameSession({ player_count: 2, rules: r, seed: 42, bot_seats: [false, false] });
+  sDone.start_round();
+  sDone.state.phase = Phase.GAME_OVER;
+  sDone.match_timer = 0.1;
+  eq(sDone.tick(5).length, 0, 'no hace nada si la partida ya termino');
 });
 
 test('barajado al reciclar descarte no crea bucles ciclicos', () => {
@@ -979,6 +1051,151 @@ test('barajado al reciclar descarte no crea bucles ciclicos', () => {
   ok(ev.some((e) => e.type === 'deck_reshuffled'));
   eq(st.discard.length, 1);
   ok(st.deck.length >= 4);
+});
+
+test('Fair RNG: mulligan inteligente garantiza mano jugable, accion/comodin, colores e IDs unicos', () => {
+  for (const r of [RuleSettings.classic(), RuleSettings.no_mercy()]) {
+    for (let s = 1; s <= 25; s++) {
+      const st = new GameState(4, s);
+      const eng = new RulesEngine(r);
+      eng.start_round(st);
+      const expected = deck_size(r.deck_type);
+      eq(st.count_all_cards(), expected, 'invariante de cartas');
+      const allIds = [
+        ...st.deck.map((c) => c.id),
+        ...st.discard.map((c) => c.id),
+        ...st.hands.flat().map((c) => c.id),
+      ];
+      eq(new Set(allIds).size, expected, 'sin cartas duplicadas');
+      for (let p = 0; p < 4; p++) {
+        const hand = st.hands[p];
+        eq(hand.length, 7);
+        ok(eng.has_any_play(st, p), `jugador ${p} tiene al menos una jugada inicial`);
+        ok(hand.some((c) => c.is_action || c.is_wild), `jugador ${p} tiene accion o comodin`);
+        ok(new Set(hand.map((c) => c.color)).size >= 2, `jugador ${p} tiene >= 2 colores`);
+      }
+    }
+  }
+});
+
+test('Fair RNG: PRD y regla de piedad evitan rachas largas de robos muertos o sin especiales', () => {
+  const r = RuleSettings.classic();
+  const st = new GameState(2, 123);
+  const eng = new RulesEngine(r);
+  st.round_number = 1;
+  st.phase = Phase.PLAYING;
+  st.hands = [[N(B, 3)].map((c, i) => mkCard(c.color, c.type, c.value, `h0_${i}`)), [mkCard(G, CardType.NUMBER, 1, 'h1_0')]];
+  st.discard = [mkCard(R, CardType.NUMBER, 5, 'top0')];
+  st.active_color = R;
+  // Mazo con carta jugable abajo y dos no jugables arriba (pop desde el final).
+  st.deck = [
+    mkCard(R, CardType.SKIP, -1, 'd0'),
+    mkCard(G, CardType.NUMBER, 8, 'd1'),
+    mkCard(Y, CardType.NUMBER, 2, 'd2'),
+    mkCard(B, CardType.NUMBER, 4, 'd3'),
+  ];
+  st.total_cards = st.count_all_cards();
+  st.draw_streak = [2, 0];
+  st.dry_draws = [3, 0];
+  const card = eng._drawOne(st, 0, []);
+  ok(eng._matches(st, card), 'la regla de piedad entrega una carta jugable tras racha de robos');
+  ok(card.is_action || card.is_wild, 'PRD prioriza especial jugable cuando dry_draws >= 2');
+  eq(st.draw_streak[0], 0, 'reinicia draw_streak al recibir carta jugable');
+  eq(st.dry_draws[0], 0, 'reinicia dry_draws al recibir carta especial');
+  eq(st.count_all_cards(), st.total_cards, 'invariante intacto');
+});
+
+test('sin eventos sorpresa: no cambia sentido, color ni resta cartas sin una jugada real', () => {
+  const r = RuleSettings.classic();
+  const st = new GameState(3, 19);
+  const eng = new RulesEngine(r);
+  eng.start_round(st);
+  const handsBefore = st.hands.map((h) => h.length);
+  const dirBefore = st.direction;
+  const colorBefore = st.active_color;
+  const ev = [];
+  for (let i = 0; i < 20; i++) {
+    eng._advanceTurn(st, ev, 1);
+  }
+  ok(!ev.some((e) => e.type === 'table_event'), 'no debe emitir eventos sorpresa de mesa');
+  ok(!ev.some((e) => e.type === 'direction_changed'), 'no cambia el sentido sin jugar Reversa');
+  ok(!ev.some((e) => e.type === 'color_changed'), 'no cambia el color sin jugar carta');
+  eq(st.direction, dirBefore, 'direccion intacta');
+  eq(st.active_color, colorBefore, 'color activo intacto');
+  eq(JSON.stringify(st.hands.map((h) => h.length)), JSON.stringify(handsBefore), 'no resta ni altera cartas en mano');
+});
+
+test('mazo vacio se baraja de inmediato al robar la ultima carta para quedar listo', () => {
+  const r = RuleSettings.classic();
+  const { st, eng } = setup(2, r, [[N(B, 3)], [N(G, 1)]], N(R, 5), {
+    deck: [N(Y, 2)],
+  });
+  st.discard = [N(R, 1), N(R, 2), N(G, 4), N(B, 7), N(R, 5)].map((c, i) => mkCard(c.color, c.type, c.value, `rd${i}`));
+  st.total_cards = st.count_all_cards();
+  const topId = st.top.id;
+  const ev = eng.draw(st, 0);
+  ok(ev.some((e) => e.type === 'deck_reshuffled'), 'rebaraja automaticamente al agotar la ultima carta del mazo');
+  ok(st.deck.length === 4, 'el mazo queda repuesto y listo de inmediato sin esperar otro turno');
+  eq(st.discard.length, 1, 'solo queda la carta superior en el descarte');
+  eq(st.top.id, topId, 'se conserva la carta superior del descarte');
+  eq(st.count_all_cards(), st.total_cards, 'invariante de cartas intacto');
+});
+
+test('mazo vacio se baraja de inmediato tras jugar carta si ya habia descarte acumulado', () => {
+  const r = RuleSettings.classic();
+  const { st, eng } = setup(2, r, [[T(R, CardType.DISCARD_ALL), N(R, 4), N(R, 6), N(B, 9)], [N(G, 1)]], N(R, 5), {
+    deck: [],
+  });
+  const ev = eng.play_card(st, 0, st.hands[0][0].id);
+  ok(ev.some((e) => e.type === 'deck_reshuffled'), 'rebaraja automaticamente al haber cartas disponibles en descarte');
+  ok(st.deck.length > 0, 'el mazo vuelve a tener cartas inmediatamente');
+  eq(st.discard.length, 1, 'conserva solo la carta superior');
+  eq(st.count_all_cards(), st.total_cards, 'invariante de cartas intacto');
+});
+
+test('Fair RNG: balanceo por historial da sinergia a rezagados sin castigar al lider', () => {
+  const r = RuleSettings.classic();
+  for (let s = 1; s <= 20; s++) {
+    const sess = new GameSession({
+      player_count: 4,
+      rules: r,
+      seed: s,
+      session_wins: [4, 0, 0, 0],
+    });
+    sess.start_round();
+    const st = sess.state;
+    const eng = sess.engine;
+    const total = deck_size(r.deck_type);
+    eq(st.count_all_cards(), total);
+    // El lider sigue recibiendo una mano justa completa (no castigada).
+    ok(eng.has_any_play(st, 0), 'el lider conserva mano jugable');
+    ok(st.hands[0].some((c) => c.is_action || c.is_wild), 'el lider conserva carta especial');
+    // Los demas jugadores reciben sinergia inicial (>= 2 jugables o par del mismo color).
+    for (let p = 1; p < 4; p++) {
+      const h = st.hands[p];
+      const playable = h.filter((c) => eng._matchesCard(c, st.top)).length;
+      const samePair = eng._hasSameColorPair(h);
+      ok(playable >= 2 || samePair, `jugador rezagado ${p} tiene sinergia inicial`);
+    }
+  }
+});
+
+test('Fair RNG: mayor frecuencia (no siempre) de +4 inicial para todos los jugadores', () => {
+  for (const r of [RuleSettings.classic(), RuleSettings.no_mercy()]) {
+    let allHavePlusFour = 0;
+    const ROUNDS = 120;
+    const expected = deck_size(r.deck_type);
+    const isPlusFour = (c) => c.type === CardType.WILD_DRAW_FOUR || c.type === CardType.WILD_REVERSE_DRAW_FOUR;
+    for (let s = 1; s <= ROUNDS; s++) {
+      const st = new GameState(4, 1000 + s);
+      const eng = new RulesEngine(r);
+      eng.start_round(st);
+      eq(st.count_all_cards(), expected, 'invariante de cartas');
+      if (st.hands.every((h) => h.some(isPlusFour))) allHavePlusFour++;
+    }
+    ok(allHavePlusFour >= 50, `debe ocurrir con alta frecuencia en ${r.preset_name}: ${allHavePlusFour}/${ROUNDS}`);
+    ok(allHavePlusFour < ROUNDS, `no debe ocurrir siempre en ${r.preset_name}: ${allHavePlusFour}/${ROUNDS}`);
+  }
 });
 
 const stats = [];

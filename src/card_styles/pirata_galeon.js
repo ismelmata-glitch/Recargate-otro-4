@@ -2,6 +2,71 @@
 import { CardColor } from '../card_data.js';
 import { create_themed_style, rounded_rect } from './_shared.js';
 
+function draw_ship_wheel(g, cx, cy, r, col, alpha) {
+  g.save();
+  g.translate(cx, cy);
+  g.globalAlpha = alpha;
+  g.strokeStyle = col;
+  g.fillStyle = col;
+
+  // Anillos exteriores e interiores del timón
+  g.lineWidth = r * 0.1;
+  g.beginPath(); g.arc(0, 0, r * 0.78, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = r * 0.05;
+  g.beginPath(); g.arc(0, 0, r * 0.24, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.arc(0, 0, r * 0.09, 0, Math.PI * 2); g.fill();
+
+  // 8 radios con empuñaduras torneadas
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    g.save();
+    g.rotate(a);
+    g.lineWidth = r * 0.065;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(0, -r * 0.22);
+    g.lineTo(0, -r * 1.02);
+    g.stroke();
+    g.beginPath();
+    g.arc(0, -r * 1.04, r * 0.065, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+  g.restore();
+}
+
+function draw_anchor(g, cx, cy, s, col, alpha) {
+  g.save();
+  g.translate(cx, cy);
+  g.scale(s, s);
+  g.globalAlpha = alpha;
+  g.strokeStyle = col;
+  g.fillStyle = col;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+
+  // Argolla superior
+  g.lineWidth = 4.5;
+  g.beginPath(); g.arc(0, -22, 6, 0, Math.PI * 2); g.stroke();
+
+  // Caña y cepo
+  g.lineWidth = 5.5;
+  g.beginPath();
+  g.moveTo(0, -16); g.lineTo(0, 22);
+  g.moveTo(-13, -7); g.lineTo(13, -7);
+  g.stroke();
+
+  // Brazos curvos y uñas
+  g.beginPath();
+  g.arc(0, 7, 17, 0.22, Math.PI - 0.22);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(-18, 9); g.lineTo(-22, 18); g.lineTo(-12, 16); g.closePath();
+  g.moveTo(18, 9); g.lineTo(22, 18); g.lineTo(12, 16); g.closePath();
+  g.fill();
+  g.restore();
+}
+
 export default create_themed_style({
   id: 'pirata_galeon',
   cat: 'interior',
@@ -9,77 +74,94 @@ export default create_themed_style({
   badge: 'Navío',
   icon: '⚓',
   name: 'Cubierta del Galeón',
-  subtitle: 'Madera salitre y brújula de altamar',
-  thumb: 'linear-gradient(180deg,#061321 0%,#5c3a21 52%,#f59e0b 100%)',
+  subtitle: 'Timón, olas y anclas de altamar',
+  thumb: 'linear-gradient(145deg,#e0242d 0%,#0078d4 36%,#149f46 68%,#f5c400 100%)',
   colors: {
-    [CardColor.RED]: '#be123c',
-    [CardColor.BLUE]: '#0284c7',
-    [CardColor.GREEN]: '#15803d',
-    [CardColor.YELLOW]: '#f59e0b',
-    [CardColor.WILD]: '#061321',
+    [CardColor.RED]: '#e0242d',
+    [CardColor.BLUE]: '#0078d4',
+    [CardColor.GREEN]: '#149f46',
+    [CardColor.YELLOW]: '#f5c400',
+    [CardColor.WILD]: '#0a1f36',
   },
-  colorNames: ['Bandera', 'Altamar', 'Esmeralda', 'Doblón'],
-  highlight: { mode: 'archive_seal', color: '#f59e0b', accent: '#38bdf8', lift: 0.2, pulseSpeed: 4.0 },
-  outerBg: '#1e293b',
-  backBg: '#061321',
-  rimStroke: '#f59e0b',
+  colorNames: ['Rojo', 'Azul', 'Verde', 'Amarillo'],
+  highlight: { mode: 'archive_seal', color: '#38bdf8', accent: '#ffffff', lift: 0.2, pulseSpeed: 4.0 },
+  outerBg: '#ffffff',
+  backOuterBg: '#08182a',
+  backBg: '#0a1f36',
+  rimStroke: '#cbd5e1',
+  backRimStroke: '#e2e8f0',
   darkOval: true,
-  ovalFill: 'rgba(6,19,33,0.88)',
-  ovalStroke: (hex) => hex,
-  ovalStrokeWidth: 14,
-  wildCenterTint: 'rgba(6,19,33,0.52)',
-  wildOvalStroke: '#fde68a',
-  textStroke: '#02060c',
-  cornerStroke: '#02060c',
-  backOvalFill: '#5c3a21',
-  backOvalStroke: '#f59e0b',
+  ovalFill: 'rgba(10,31,54,0.9)',
+  ovalStroke: '#ffffff',
+  ovalStrokeWidth: 11,
+  wildCenterTint: 'rgba(10,31,54,0.48)',
+  wildOvalStroke: '#ffffff',
+  textStroke: '#050c16',
+  cornerStroke: '#050c16',
+  backOvalFill: '#0e3558',
+  backOvalStroke: '#ffffff',
   backOvalWidth: 12,
-  backUnoFill: '#f8fafc',
-  backUnoStroke: '#02060c',
-  discardCardFill: '#1e293b',
-  discardCardStroke: '#f59e0b',
-  discardArrowColor: '#38bdf8',
-  discardOvalStroke: '#f59e0b',
+  backUnoFill: '#ffffff',
+  backUnoStroke: '#050c16',
 
-  draw_bg(g, { hex, wild, W, H, isBack }) {
-    const bg = g.createRadialGradient(W / 2, H / 2, 30, W / 2, H / 2, 420);
-    bg.addColorStop(0, isBack || wild ? 'rgba(92,58,33,0.72)' : 'rgba(248,250,252,0.14)');
-    bg.addColorStop(1, isBack || wild ? '#061321' : 'rgba(30,41,59,0.42)');
-    g.fillStyle = bg;
-    g.fillRect(0, 0, W, H);
+  draw_bg(g, { wild, W, H, isBack }) {
+    const dark = isBack || wild;
+    const ink = dark ? '#7dd3fc' : '#ffffff';
 
-    // Rayos de rosa de los vientos
     g.save();
-    g.fillStyle = isBack || wild ? '#f59e0b' : 'rgba(253,230,138,0.18)';
-    g.globalAlpha = isBack || wild ? 0.2 : 1;
-    for (let i = 0; i < 16; i++) {
-      g.beginPath();
-      g.moveTo(W / 2, H / 2);
-      g.arc(W / 2, H / 2, H, (i * Math.PI) / 8, ((i + 0.4) * Math.PI) / 8);
-      g.closePath();
-      g.fill();
+    // Sin recubrimiento grisáceo: brillo cenital limpio muy sutil en caras de color
+    if (dark) {
+      const bg = g.createRadialGradient(W / 2, H / 2, 24, W / 2, H / 2, 430);
+      bg.addColorStop(0, '#12365c');
+      bg.addColorStop(1, '#071628');
+      g.fillStyle = bg;
+      g.fillRect(0, 0, W, H);
     }
-    g.globalAlpha = 1;
 
-    // Doble marco de bronce naval
-    g.strokeStyle = isBack || wild ? '#f59e0b' : hex;
-    g.lineWidth = 10;
-    rounded_rect(g, 30, 30, W - 60, H - 60, 24);
-    g.stroke();
+    // Cabos / jarcias de vela en las esquinas superiores
+    g.strokeStyle = ink;
+    g.globalAlpha = dark ? 0.16 : 0.18;
+    g.lineWidth = 2.5;
+    for (let i = 0; i < 4; i++) {
+      g.beginPath(); g.moveTo(0, 120 + i * 38); g.lineTo(190 + i * 26, 0); g.stroke();
+      g.beginPath(); g.moveTo(W, 120 + i * 38); g.lineTo(W - 190 - i * 26, 0); g.stroke();
+    }
 
-    g.strokeStyle = isBack || wild ? 'rgba(245,158,11,0.68)' : 'rgba(56,189,248,0.68)';
-    g.lineWidth = 3.5;
-    rounded_rect(g, 48, 48, W - 96, H - 96, 16);
+    // Timón de galeón característico en el fondo
+    draw_ship_wheel(g, W / 2, H / 2, 232, ink, dark ? 0.24 : 0.22);
+
+    // Olas estilizadas en la parte inferior
+    g.globalAlpha = dark ? 0.2 : 0.24;
+    g.strokeStyle = ink;
+    g.lineWidth = 5;
+    g.lineCap = 'round';
+    for (const [oy, amp, freq] of [[H - 118, 12, 0.028], [H - 84, 15, 0.024], [H - 52, 10, 0.032]]) {
+      g.beginPath();
+      for (let x = 24; x <= W - 24; x += 12) {
+        const y = oy + Math.sin(x * freq + oy) * amp;
+        if (x === 24) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+
+    // Doble marco marinero limpio
+    g.globalAlpha = dark ? 0.72 : 0.42;
+    g.strokeStyle = ink;
+    g.lineWidth = 6;
+    rounded_rect(g, 32, 32, W - 64, H - 64, 24);
     g.stroke();
+    g.globalAlpha = dark ? 0.42 : 0.24;
+    g.lineWidth = 2.5;
+    g.setLineDash([14, 10]);
+    rounded_rect(g, 46, 46, W - 92, H - 92, 18);
+    g.stroke();
+    g.setLineDash([]);
     g.restore();
   },
 
-  draw_frame(g, { W, H }) {
-    g.save();
-    g.fillStyle = '#f59e0b';
-    for (const [cx, cy] of [[68, 68], [W - 68, 68], [68, H - 68], [W - 68, H - 68]]) {
-      g.beginPath(); g.arc(cx, cy, 10, 0, Math.PI * 2); g.fill();
-    }
-    g.restore();
+  draw_frame(g, { wild, W, H, isBack }) {
+    const col = isBack || wild ? '#bae6fd' : '#ffffff';
+    draw_anchor(g, W - 82, 82, 1.0, col, 0.9);
+    draw_anchor(g, 82, H - 82, 1.0, col, 0.9);
   },
 });

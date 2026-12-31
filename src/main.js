@@ -156,8 +156,8 @@ class Game {
         this.show('lobby');
       } else this.start_game();
     });
-    $('btn-menu').addEventListener('click', () => { this.leave_room(); this.session = null; this.show('menu'); });
-    $('btn-tomenu').addEventListener('click', () => { this.leave_room(); this.session = null; this.show('menu'); });
+    $('btn-menu').addEventListener('click', () => { this.leave_room(); this.session = null; this.hud.set_match_timer(-1); this.show('menu'); });
+    $('btn-tomenu').addEventListener('click', () => { this.leave_room(); this.session = null; this.hud.set_match_timer(-1); this.show('menu'); });
     $('btn-to-lobby').addEventListener('click', () => {
       this.audio.click();
       if (!this.online) { this.show('menu'); return; }
@@ -277,7 +277,7 @@ class Game {
       { key: 'jump_in', kind: 'bool' },
       { key: 'challenge_wild4', kind: 'bool' },
       { key: 'uno_penalty_cards', kind: 'step', min: 0, max: 6 },
-      { key: 'turn_time', kind: 'time' },
+      { key: 'match_time', kind: 'match_time' },
       { key: 'win_points', kind: 'seg', options: [['Una ronda', 0], ['250', 250], ['500', 500]] },
     ];
     list.innerHTML = '';
@@ -310,7 +310,8 @@ class Game {
           b.addEventListener('click', () => { this.rules[d.key] = val; this.audio.click(); this.refresh_rules(); });
           ctrl.appendChild(b);
         }
-      } else if (d.kind === 'time') {
+      } else if (d.kind === 'match_time') {
+        row.classList.add('rule-stack');
         ctrl = document.createElement('div');
         ctrl.className = 'rule-time-group';
 
@@ -318,20 +319,25 @@ class Game {
         seg.className = 'seg';
         const opts = [
           ['Sin límite', 0],
-          ['5s', 5],
-          ['7s', 7],
-          ['10s', 10],
-          ['Minutos', 60],
+          ['5 min', 5],
+          ['7 min', 7],
+          ['10 min', 10],
+          ['Otro', -1],
         ];
         for (const [text, val] of opts) {
           const b = document.createElement('button');
           b.textContent = text;
           b.dataset.val = String(val);
           b.addEventListener('click', () => {
-            if (val === 60) {
-              if (this.rules.turn_time < 60) this.rules.turn_time = 60;
+            if (val === -1) {
+              this._match_time_custom = true;
+              const cur = Number(this.rules.match_time) || 0;
+              if (cur === 0 || cur === 5 || cur === 7 || cur === 10) {
+                this.rules.match_time = 15;
+              }
             } else {
-              this.rules.turn_time = val;
+              this._match_time_custom = false;
+              this.rules.match_time = val;
             }
             this.audio.click();
             this.refresh_rules();
@@ -345,16 +351,16 @@ class Game {
         const valSpan = document.createElement('span');
         const plus = document.createElement('button'); plus.textContent = '+';
         minus.addEventListener('click', () => {
-          const currentMins = Math.max(1, Math.round((this.rules.turn_time || 60) / 60));
-          const nextMins = Math.max(1, currentMins - 1);
-          this.rules.turn_time = nextMins * 60;
+          const cur = Math.max(1, Number(this.rules.match_time) || 1);
+          this.rules.match_time = Math.max(1, cur - 1);
+          this._match_time_custom = true;
           this.audio.click();
           this.refresh_rules();
         });
         plus.addEventListener('click', () => {
-          const currentMins = Math.max(1, Math.round((this.rules.turn_time || 60) / 60));
-          const nextMins = Math.min(10, currentMins + 1);
-          this.rules.turn_time = nextMins * 60;
+          const cur = Math.max(1, Number(this.rules.match_time) || 1);
+          this.rules.match_time = Math.min(120, cur + 1);
+          this._match_time_custom = true;
           this.audio.click();
           this.refresh_rules();
         });
@@ -381,6 +387,7 @@ class Game {
     $('sw-nomercy').addEventListener('click', () => {
       const on = this.rules.preset_name !== 'No Mercy';
       this.rules = on ? RuleSettings.no_mercy() : RuleSettings.classic();
+      this._match_time_custom = false;
       this.audio.click(); this.refresh_rules();
     });
     this.refresh_rules();
@@ -393,17 +400,17 @@ class Game {
       if (def.kind === 'bool') ctrl.classList.toggle('on', !disabled && !!this.rules[def.key]);
       else if (def.kind === 'seg') {
         for (const b of ctrl.children) b.classList.toggle('sel', String(this.rules[def.key]) === b.dataset.val);
-      } else if (def.kind === 'time') {
-        const cur = Number(this.rules.turn_time) || 0;
-        const isMins = cur >= 60;
+      } else if (def.kind === 'match_time') {
+        const cur = Math.max(0, Number(this.rules.match_time) || 0);
+        const isPreset = cur === 0 || cur === 5 || cur === 7 || cur === 10;
+        const isCustom = !!this._match_time_custom || !isPreset;
         for (const b of ctrl.segEl.children) {
           const val = Number(b.dataset.val);
-          if (val === 60) b.classList.toggle('sel', isMins);
-          else b.classList.toggle('sel', !isMins && cur === val);
+          if (val === -1) b.classList.toggle('sel', isCustom);
+          else b.classList.toggle('sel', !isCustom && cur === val);
         }
-        ctrl.minStepperEl.style.display = isMins ? 'inline-flex' : 'none';
-        const mins = Math.max(1, Math.round((cur || 60) / 60));
-        ctrl.valSpan.textContent = `${mins} min`;
+        ctrl.minStepperEl.style.display = isCustom ? 'inline-flex' : 'none';
+        ctrl.valSpan.textContent = `${Math.max(1, cur)} min`;
       } else ctrl.valEl.textContent = String(this.rules[def.key]);
     }
     $('preset-tag').textContent = this.rules.preset_name;
@@ -750,6 +757,7 @@ class Game {
     this._fast_catchup = false;
     this._resuming_until = 0;
     this.session = null;
+    if (this.hud) this.hud.set_match_timer(-1);
     this._drain_gen++;
     this.queue.length = 0;
     this.draining = false;
@@ -1663,7 +1671,7 @@ class Game {
       case 'deck_reshuffled':
         this.hud.toast('Se baraja el descarte');
         this.world.sync_deck(st.deck.length);
-        if (!fast) await wait(0.2);
+        this.world.sync_discard(st.discard.map((c) => c.to_dict()));
         break;
       case 'deck_empty':
         this.hud.toast('No quedan cartas para robar');
@@ -1673,6 +1681,9 @@ class Game {
         break;
       case 'turn_timeout':
         this.hud.toast('Tiempo agotado');
+        break;
+      case 'match_timeout':
+        this.hud.toast('¡Se acabó el tiempo de la partida!');
         break;
       case 'bot_takeover': {
         const name = this.session.names[e.player] || 'El jugador';
@@ -1858,16 +1869,32 @@ class Game {
     if (isTeam) {
       for (let i = 0; i < st.player_count; i++) if (team_of(i, st.player_count) === winTeam) winMembers.push(i);
     }
+    const isTimeout = e.reason === 'match_timeout';
+    const handPts = Array.isArray(e.hand_points) ? e.hand_points : null;
     const winTeamLabel = isTeam ? winMembers.map((i) => s.names[i]).join(' + ') : s.names[e.winner];
-    $('result-title').textContent = isTeam
-      ? (myTeam === winTeam ? '¡Tu equipo ha ganado!' : `Gana ${winTeamLabel}`)
-      : (e.winner === this.me ? '¡Has ganado!' : `Gana ${s.names[e.winner]}`);
-    $('result-sub').textContent = final
-      ? `${e.points} puntos en esta ronda. Partida terminada.`
-      : `${e.points} puntos en esta ronda. Se juega hasta ${this.rules.win_points}.`;
+    $('result-title').textContent = isTimeout
+      ? (isTeam
+        ? (myTeam === winTeam ? '¡Tiempo! Tu equipo gana' : `¡Tiempo! Gana ${winTeamLabel}`)
+        : (e.winner === this.me ? '¡Tiempo! Has ganado' : `¡Tiempo! Gana ${s.names[e.winner]}`))
+      : (isTeam
+        ? (myTeam === winTeam ? '¡Tu equipo ha ganado!' : `Gana ${winTeamLabel}`)
+        : (e.winner === this.me ? '¡Has ganado!' : `Gana ${s.names[e.winner]}`));
+    const baseSub = isTimeout
+      ? `Se acabó el tiempo. Gana ${winTeamLabel} por tener menos puntos en la mano (+${e.points} pts).`
+      : (final
+        ? `${e.points} puntos en esta ronda. Partida terminada.`
+        : `${e.points} puntos en esta ronda. Se juega hasta ${this.rules.win_points}.`);
+    $('result-sub').textContent = baseSub;
     const box = $('result-scores');
     box.innerHTML = '';
-    const order = st.scores.map((v, i) => [i, v]).sort((a, b) => b[1] - a[1]);
+    const order = handPts
+      ? st.scores.map((v, i) => [i, v]).sort((a, b) => {
+          const wa = isTeam ? team_of(a[0], st.player_count) === winTeam : a[0] === e.winner;
+          const wb = isTeam ? team_of(b[0], st.player_count) === winTeam : b[0] === e.winner;
+          if (wa !== wb) return wa ? -1 : 1;
+          return (handPts[a[0]] || 0) - (handPts[b[0]] || 0);
+        })
+      : st.scores.map((v, i) => [i, v]).sort((a, b) => b[1] - a[1]);
     for (const [i, v] of order) {
       const row = document.createElement('div');
       const isWinRow = isTeam ? team_of(i, st.player_count) === winTeam : i === e.winner;
@@ -1876,7 +1903,7 @@ class Game {
       const who = document.createElement('span');
       who.textContent = `${s.names[i]}${teamTag}${st.eliminated[i] ? ' (eliminado)' : ''}`;
       const pts = document.createElement('span');
-      pts.textContent = `${v} pts`;
+      pts.textContent = handPts ? `${handPts[i]} en mano · ${v} pts` : `${v} pts`;
       row.append(who, pts);
       box.appendChild(row);
     }
@@ -1889,8 +1916,8 @@ class Game {
     $('btn-tomenu').textContent = this.online ? 'Salir al menú' : 'Menú';
     if (final && this.online) {
       $('result-sub').textContent = guest
-        ? `${e.points} puntos en esta ronda. Partida terminada. Puedes volver a la misma sala o salir.`
-        : `${e.points} puntos en esta ronda. Partida terminada. Vuelve a la sala para jugar otra o invitar a más amigos.`;
+        ? `${baseSub} Puedes volver a la misma sala o salir.`
+        : `${baseSub} Vuelve a la sala para jugar otra o invitar a más amigos.`;
     } else if (guest && !final) {
       $('result-sub').textContent += ' Esperando a quien creó la sala.';
     }
@@ -1908,6 +1935,12 @@ class Game {
       else if (now - (this._last_hud_tick || 0) >= 100) {
         this._last_hud_tick = now;
         this.tick_hud();
+      }
+    } else if (this.session && this.draining) {
+      if (typeof this.session.tick_match_only === 'function') this.session.tick_match_only(dt);
+      if (now - (this._last_hud_tick || 0) >= 100) {
+        this._last_hud_tick = now;
+        this.hud.set_match_timer(this.session.match_timer);
       }
     }
     this.world.render(dt);
@@ -1945,17 +1978,15 @@ class Game {
 
   tick_hud() {
     const s = this.session;
-    if (!s || s.actor < 0) { this.hud.set_timer(null); return; }
-    if (s.is_bot(s.actor)) { this.hud.set_timer(`${s.names[s.actor]} está pensando…`); }
-    else if (s.timer >= 0) {
-      if (s.timer >= 60) {
-        const m = Math.floor(s.timer / 60);
-        const sec = Math.ceil(s.timer % 60);
-        this.hud.set_timer(`${m}:${sec < 10 ? '0' : ''}${sec}`);
-      } else {
-        this.hud.set_timer(`${Math.ceil(s.timer)} s`);
-      }
+    if (!s) {
+      this.hud.set_timer(null);
+      this.hud.set_match_timer(-1);
+      return;
     }
+    this.hud.set_match_timer(s.match_timer);
+    if (s.actor < 0) { this.hud.set_timer(null); return; }
+    if (s.is_bot(s.actor)) { this.hud.set_timer(`${s.names[s.actor]} está pensando…`); }
+    else if (s.timer >= 0) this.hud.set_timer(`${Math.ceil(s.timer)} s`);
     else this.hud.set_timer(null);
     const p = this.hud.pins[s.actor];
     if (p && !s.is_bot(s.actor)) {

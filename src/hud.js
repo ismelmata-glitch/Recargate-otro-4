@@ -21,6 +21,8 @@ export class Hud {
     this.avatars_el = $('avatars');
     this._was_my_turn = false;
     this._last_timer = '';
+    this._last_match_timer = '';
+    this._last_match_urgent = false;
     this._last_banner = null;
     this._last_banner_turn = false;
     this._last_uno = null;
@@ -31,6 +33,8 @@ export class Hud {
     this.burst_el = $('uno-burst');
     this.banner_el = $('banner');
     this.timer_el = $('timer-text');
+    this.match_timer_el = $('match-timer');
+    this.match_timer_text_el = $('match-timer-text');
     this.deck_hint = $('deck-hint');
     this.drop_hint = $('drop-hint');
     this.uno_btn = $('btn-uno');
@@ -205,6 +209,33 @@ export class Hud {
     if (v === this._last_timer) return;
     this._last_timer = v;
     this.timer_el.textContent = v;
+  }
+
+  set_match_timer(left) {
+    if (!this.match_timer_el || !this.match_timer_text_el) return;
+    if (typeof left !== 'number' || !Number.isFinite(left) || left < 0) {
+      if (this._last_match_timer !== '') {
+        this._last_match_timer = '';
+        this.match_timer_el.classList.add('hidden');
+        this.match_timer_el.classList.remove('urgent');
+        this._last_match_urgent = false;
+      }
+      return;
+    }
+    const totalSec = Math.max(0, Math.ceil(left));
+    const m = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    const text = `${m}:${sec < 10 ? '0' : ''}${sec}`;
+    const urgent = totalSec <= 30;
+    if (text !== this._last_match_timer) {
+      this._last_match_timer = text;
+      this.match_timer_text_el.textContent = text;
+      this.match_timer_el.classList.remove('hidden');
+    }
+    if (urgent !== this._last_match_urgent) {
+      this._last_match_urgent = urgent;
+      this.match_timer_el.classList.toggle('urgent', urgent);
+    }
   }
 
   toast(text, ms = 1900) {

@@ -67,6 +67,21 @@ class Room {
     return [...this.wins.values()].sort((a, b) => b.wins - a.wins);
   }
 
+  seat_session_wins() {
+    return this.seats.map((s) => {
+      if (!s || !s.name) return 0;
+      const norm = s.name.trim().toLowerCase();
+      const solo = this.wins.get('solo:' + norm);
+      let total = solo ? solo.wins : 0;
+      for (const [k, rec] of this.wins.entries()) {
+        if (k.startsWith('team:') && k.slice(5).split('+').includes(norm)) {
+          total += rec.wins || 0;
+        }
+      }
+      return total;
+    });
+  }
+
   _record_win(events) {
     if (!this.session || !Array.isArray(events)) return;
     const g = events.find((e) => e && e.type === 'game_over');
@@ -560,6 +575,7 @@ function handle(peer, method, p) {
         bot_seats: room.seats.map((s) => !!s.is_bot || !s.connected),
         auto_bot_on_timeout: true,
         teams: activeTeams,
+        session_wins: room.seat_session_wins(),
       });
       room.started = true;
       room.seq = 0;
@@ -571,6 +587,7 @@ function handle(peer, method, p) {
       // La ronda siguiente la lanza quien manda, nadie mas.
       if (seat !== room.host || !room.session) return;
       if (room.session.is_afk(seat)) room.session.resume_human(seat);
+      room.session.session_wins = room.seat_session_wins();
       const ev = room.session.next_round();
       if (!ev.length) return;
       room.started = true;

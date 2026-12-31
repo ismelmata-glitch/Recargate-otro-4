@@ -68,22 +68,20 @@ export class RulesEngine {
     state.eliminated_this_round = 0;
     state.winner = -1;
     state.turn_count = 0;
+    state.dry_draws = Array.from({ length: state.player_count }, () => 0);
+    state.draw_streak = Array.from({ length: state.player_count }, () => 0);
+    if (!Array.isArray(state.session_wins) || state.session_wins.length !== state.player_count) {
+      state.session_wins = Array.from({ length: state.player_count }, (_, i) => (
+        Array.isArray(state.session_wins) ? (Number(state.session_wins[i]) || 0) : 0
+      ));
+    }
     state.total_cards = deck_size(r.deck_type);
     state.round_number += 1;
     state.phase = Phase.DEALING;
 
-    // Reparto dinamico y entretenido: garantiza variedad de colores y 1-2
-    // cartas de accion/comodin para cada jugador, evitando manos monotonas o atascadas.
-    this._dealFunHands(state);
-
-    // La primera carta del descarte debe ser un numero.
-    let first = state.deck.pop();
-    let guard = 0;
-    while (!first.is_number && guard++ < 500) {
-      state.deck.push(first);
-      state.rng.shuffle(state.deck);
-      first = state.deck.pop();
-    }
+    // Barajeo Fisher-Yates en servidor + filtro de jugabilidad inicial (mulligan inteligente)
+    // + balanceo sutil por historial de sesion (sin castigar al lider).
+    const first = this._dealFairHands(state);
     state.discard.push(first);
     state.active_color = first.color;
 
@@ -268,6 +266,9 @@ export class RulesEngine {
     state.drawn_card_id = null;
     state.has_drawn = false;
     state.skip_pending = 0;
+    if (Array.isArray(state.draw_streak) && player >= 0 && player < state.draw_streak.length) {
+      state.draw_streak[player] = 0;
+    }
     ev.push({ type: 'card_played', player, card: card.to_dict(), hand_count: hand.length });
     if (!card.is_wild && state.active_color !== card.color) {
       state.active_color = card.color;
@@ -291,6 +292,9 @@ export class RulesEngine {
       state.uno_window = null;
       return this._endRound(state, player, ev);
     }
+
+    // Si el mazo estaba vacio y ahora hay cartas en el descarte, reponerlo de inmediato.
+    this._ensureDeckReady(state, ev);
 
     state.challenge_data = challenge_query
       ? { launcher: player, prev_color, ...challenge_query } : null;
@@ -449,7 +453,7 @@ export class RulesEngine {
       if (this.has_any_play(state, player)) return [];
       let drawnPlayable = null;
       for (let guard = 0; guard < 400; guard++) {
-        const card = this._drawOne(state, player, ev);
+        const card = this._drawOne(state, player, ev, guard < 2);
         if (!card) break;
         if (state.eliminated[player]) return this._afterElimination(state, player, ev);
         if (this._matches(state, card)) { drawnPlayable = card; break; }
@@ -589,7 +593,7 @@ export class RulesEngine {
     const target_color = state.active_color;
     const got = [];
     for (let guard = 0; guard < 400; guard++) {
-      const card = this._drawOne(state, player, ev);
+      const card = this._drawOne(state, player, ev, false);
       if (!card) { ev.push({ type: 'roulette_exhausted', player }); break; }
       got.push(card);
       if (state.eliminated[player]) {
@@ -738,46 +742,201 @@ export class RulesEngine {
     ev.push({ type: 'turn_changed', player: state.current, fresh: true });
   }
 
-  _dealFunHands(state) {
-    const P = state.player_count;
-    state.hands = Array.from({ length: P }, () => []);
+  _hasSameColorPair(hand) {
+    const counts = [0, 0, 0, 0];
+    for (const c of hand) {
+      if (!c.is_wild && c.color >= 0 && c.color < 4) {
+        counts[c.color]++;
+        if (counts[c.color] >= 2) return true;
+      }
+    }
+    return false;
+  }
 
-    // 1. Asignar hasta 2 cartas dinamicas (acciones o comodines) por jugador
+  _matchesCard(card, first) {
+    if (card.is_wild) return true;
+    if (card.color === first.color) return true;
+    if (card.is_number && first.is_number && card.value === first.value) return true;
+    if (!card.is_number && card.type === first.type) return true;
+    return false;
+  }
+
+  _isHandFair(hand, first, requireSynergy) {
+    const playableCount = hand.reduce((n, c) => n + (this._matchesCard(c, first) ? 1 : 0), 0);
+    if (playableCount < 1) return false;
+    if (!hand.some((c) => c.is_action || c.is_wild)) return false;
+    if (new Set(hand.map((c) => c.color)).size < 2) return false;
+    if (requireSynergy && playableCount < 2 && !this._hasSameColorPair(hand)) return false;
+    return true;
+  }
+
+  _hotSessionInfo(state) {
+    const wins = Array.isArray(state.session_wins) ? state.session_wins : [];
+    const P = state.player_count;
+    let maxWins = 0;
+    let minWins = Infinity;
     for (let p = 0; p < P; p++) {
-      const specialTarget = 2;
-      for (let s = 0; s < specialTarget; s++) {
-        const idx = state.deck.findIndex((c) => c.is_action || c.is_wild);
-        if (idx >= 0) {
-          state.hands[p].push(state.deck.splice(idx, 1)[0]);
+      const w = Number(wins[p]) || 0;
+      if (w > maxWins) maxWins = w;
+      if (w < minWins) minWins = w;
+    }
+    const activeBalance = maxWins >= 3 && minWins < maxWins;
+    return { activeBalance, maxWins, wins };
+  }
+
+  _swapFairCard(hand, deck, predicate, protectedIdx) {
+    const deckIdx = deck.findIndex(predicate);
+    if (deckIdx < 0) return false;
+    let swapIdx = -1;
+    for (let i = hand.length - 1; i >= 0; i--) {
+      if (!protectedIdx.has(i)) { swapIdx = i; break; }
+    }
+    if (swapIdx < 0) swapIdx = hand.length - 1;
+    const tmp = hand[swapIdx];
+    hand[swapIdx] = deck[deckIdx];
+    deck[deckIdx] = tmp;
+    protectedIdx.add(swapIdx);
+    return true;
+  }
+
+  _isPlusFour(card) {
+    return card.type === CardType.WILD_DRAW_FOUR || card.type === CardType.WILD_REVERSE_DRAW_FOUR;
+  }
+
+  _tryGivePlusFour(hand, allHands, deck, protectedIdx) {
+    if (hand.some((c) => this._isPlusFour(c))) return true;
+    if (this._swapFairCard(hand, deck, (c) => this._isPlusFour(c), protectedIdx)) return true;
+    // Si otro jugador saco +4 repetidos en el reparto inicial, comparte 1 (sin quitarle su ultimo +4).
+    for (const donor of allHands) {
+      if (donor === hand) continue;
+      let count = 0;
+      let donorIdx = -1;
+      for (let i = 0; i < donor.length; i++) {
+        if (this._isPlusFour(donor[i])) {
+          count++;
+          donorIdx = i;
         }
+      }
+      if (count >= 2 && donorIdx >= 0) {
+        let swapIdx = -1;
+        for (let i = hand.length - 1; i >= 0; i--) {
+          if (!protectedIdx.has(i) && !this._isPlusFour(hand[i])) { swapIdx = i; break; }
+        }
+        if (swapIdx < 0) continue;
+        const tmp = hand[swapIdx];
+        hand[swapIdx] = donor[donorIdx];
+        donor[donorIdx] = tmp;
+        protectedIdx.add(swapIdx);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _dealFairHands(state) {
+    const P = state.player_count;
+    const pool = state.deck.slice();
+    const { activeBalance, maxWins, wins } = this._hotSessionInfo(state);
+    const MAX_ATTEMPTS = 16;
+
+    let chosenFirst = null;
+    let chosenHands = null;
+    let chosenDeck = null;
+
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const deck = pool.slice();
+      state.rng.shuffle(deck);
+
+      // Elegir la carta inicial numerica respetando el orden Fisher-Yates.
+      let firstIdx = -1;
+      for (let i = deck.length - 1; i >= 0; i--) {
+        if (deck[i].is_number) { firstIdx = i; break; }
+      }
+      if (firstIdx < 0) firstIdx = deck.length - 1;
+      const first = deck.splice(firstIdx, 1)[0];
+
+      const hands = Array.from({ length: P }, () => []);
+      for (let round = 0; round < 7; round++) {
+        for (let p = 0; p < P; p++) {
+          if (deck.length > 0) hands[p].push(deck.pop());
+        }
+      }
+
+      chosenFirst = first;
+      chosenHands = hands;
+      chosenDeck = deck;
+
+      let allOk = true;
+      for (let p = 0; p < P; p++) {
+        const trailing = activeBalance && (Number(wins[p]) || 0) < maxWins;
+        if (!this._isHandFair(hands[p], first, trailing)) {
+          allOk = false;
+          break;
+        }
+      }
+      if (allOk) break;
+    }
+
+    // Alta frecuencia (~65%, no siempre): reparte al menos un +4 a cada jugador al inicio.
+    const boostPlusFour = state.rng.next() < 0.65;
+    if (boostPlusFour) {
+      const order = Array.from({ length: P }, (_, i) => i);
+      state.rng.shuffle(order);
+      for (const p of order) {
+        const hand = chosenHands[p];
+        const protectedIdx = new Set();
+        this._tryGivePlusFour(hand, chosenHands, chosenDeck, protectedIdx);
       }
     }
 
-    // 2. Completar las manos hasta 7 cartas con numeros de colores balanceados
+    // Respaldo minimo justo: intercambios 1-a-1 con el mazo sin alterar composicion ni duplicar cartas.
     for (let p = 0; p < P; p++) {
-      while (state.hands[p].length < 7 && state.deck.length > 0) {
-        const colorCounts = [0, 0, 0, 0];
-        for (const c of state.hands[p]) {
-          if (c.color >= 0 && c.color < 4) colorCounts[c.color]++;
-        }
-        let minCol = 0;
-        let minVal = colorCounts[0];
-        for (let col = 1; col < 4; col++) {
-          if (colorCounts[col] < minVal) {
-            minVal = colorCounts[col];
-            minCol = col;
+      const hand = chosenHands[p];
+      const trailing = activeBalance && (Number(wins[p]) || 0) < maxWins;
+      const protectedIdx = new Set();
+
+      if (boostPlusFour) {
+        const plusFourIdx = hand.findIndex((c) => this._isPlusFour(c));
+        if (plusFourIdx >= 0) protectedIdx.add(plusFourIdx);
+      }
+
+      const firstSpecial = hand.findIndex((c) => c.is_action || c.is_wild);
+      if (firstSpecial >= 0) protectedIdx.add(firstSpecial);
+      else this._swapFairCard(hand, chosenDeck, (c) => c.is_action || c.is_wild, protectedIdx);
+
+      const firstPlayable = hand.findIndex((c) => this._matchesCard(c, chosenFirst));
+      if (firstPlayable >= 0) protectedIdx.add(firstPlayable);
+      else this._swapFairCard(hand, chosenDeck, (c) => this._matchesCard(c, chosenFirst), protectedIdx);
+
+      if (new Set(hand.map((c) => c.color)).size < 2) {
+        const existingColor = hand[0]?.color;
+        this._swapFairCard(hand, chosenDeck, (c) => c.color !== existingColor, protectedIdx);
+      }
+
+      if (trailing) {
+        const playableCount = hand.reduce((n, c) => n + (this._matchesCard(c, chosenFirst) ? 1 : 0), 0);
+        if (playableCount < 2 && !this._hasSameColorPair(hand)) {
+          const okSwap = this._swapFairCard(hand, chosenDeck, (c) => this._matchesCard(c, chosenFirst), protectedIdx);
+          if (!okSwap) {
+            const colorsPresent = new Set(hand.filter((c) => !c.is_wild && c.color >= 0 && c.color < 4).map((c) => c.color));
+            this._swapFairCard(hand, chosenDeck, (c) => !c.is_wild && colorsPresent.has(c.color), protectedIdx);
           }
         }
-        let idx = state.deck.findIndex((c) => c.color === minCol && c.is_number);
-        if (idx === -1) idx = state.deck.findIndex((c) => c.is_number);
-        if (idx === -1) idx = state.deck.length - 1;
-        state.hands[p].push(state.deck.splice(idx, 1)[0]);
       }
-      state.rng.shuffle(state.hands[p]);
+
+      state.rng.shuffle(hand);
     }
 
-    // Volver a barajar el mazo restante
+    state.hands = chosenHands;
+    state.deck = chosenDeck;
     state.rng.shuffle(state.deck);
+    return chosenFirst;
+  }
+
+  _ensureDeckReady(state, ev) {
+    if (state.deck.length === 0 && state.discard.length > 1) {
+      this._reshuffle(state, ev);
+    }
   }
 
   _reshuffle(state, ev) {
@@ -800,24 +959,85 @@ export class RulesEngine {
     return true;
   }
 
-  _drawOne(state, p, ev) {
+  _swapDeckCandidateToTop(state, predicate) {
+    const matches = [];
+    for (let i = 0; i < state.deck.length - 1; i++) {
+      if (predicate(state.deck[i])) matches.push(i);
+    }
+    if (!matches.length) return false;
+    const pick = matches[state.rng.randi(matches.length)];
+    const topIdx = state.deck.length - 1;
+    const tmp = state.deck[topIdx];
+    state.deck[topIdx] = state.deck[pick];
+    state.deck[pick] = tmp;
+    return true;
+  }
+
+  _drawOne(state, p, ev, allowCatchup = true) {
     if (state.deck.length === 0 && !this._reshuffle(state, ev)) {
       ev.push({ type: 'deck_empty' });
       return null;
     }
+
+    if (!Array.isArray(state.dry_draws) || state.dry_draws.length !== state.player_count) {
+      state.dry_draws = Array.from({ length: state.player_count }, () => 0);
+    }
+    if (!Array.isArray(state.draw_streak) || state.draw_streak.length !== state.player_count) {
+      state.draw_streak = Array.from({ length: state.player_count }, () => 0);
+    }
+
+    // PRD (distribucion pseudo-aleatoria) y regla de piedad al robar en partidas reales.
+    if (state.round_number > 0 && state.phase === Phase.PLAYING && state.deck.length > 1) {
+      const topCard = state.deck[state.deck.length - 1];
+      const dry = state.dry_draws[p] || 0;
+      const streak = state.draw_streak[p] || 0;
+
+      if (allowCatchup && state.pending_draw === 0 && streak >= 2) {
+        if (!this._matches(state, topCard)) {
+          const gotSpecialMatch = dry >= 2
+            && this._swapDeckCandidateToTop(state, (c) => (c.is_action || c.is_wild) && this._matches(state, c));
+          if (!gotSpecialMatch) {
+            this._swapDeckCandidateToTop(state, (c) => this._matches(state, c));
+          }
+        }
+      } else if (dry >= 2 && !(topCard.is_action || topCard.is_wild)) {
+        const prob = Math.min(0.65, (dry - 1) * 0.18);
+        if (state.rng.next() < prob) {
+          const gotMatchSpecial = allowCatchup && state.pending_draw === 0 && streak >= 1
+            && this._swapDeckCandidateToTop(state, (c) => (c.is_action || c.is_wild) && this._matches(state, c));
+          if (!gotMatchSpecial) {
+            this._swapDeckCandidateToTop(state, (c) => c.is_action || c.is_wild);
+          }
+        }
+      }
+    }
+
     const card = state.deck.pop();
+    if (state.round_number > 0) {
+      if (card.is_action || card.is_wild) state.dry_draws[p] = 0;
+      else state.dry_draws[p] = (state.dry_draws[p] || 0) + 1;
+
+      if (allowCatchup && state.pending_draw === 0) {
+        if (this._matches(state, card)) state.draw_streak[p] = 0;
+        else state.draw_streak[p] = (state.draw_streak[p] || 0) + 1;
+      }
+    }
+
     state.hands[p].push(card);
     state.uno_declared[p] = false;
     ev.push({ type: 'card_drawn', player: p, card: card.to_dict(), hand_count: state.hands[p].length,
       deck_count: state.deck.length });
     this._checkMercy(state, p, ev);
+    if (!this._roundEnded(state)) {
+      this._ensureDeckReady(state, ev);
+    }
     return card;
   }
 
   /** @returns {boolean} true si el jugador sigue vivo (se puede avanzar normal). */
   _drawCards(state, p, n, ev) {
     for (let i = 0; i < n; i++) {
-      this._drawOne(state, p, ev);
+      this._drawOne(state, p, ev, false);
       if (state.eliminated[p]) return false;          // se anula lo que faltaba robar
       if (state.phase === Phase.ROUND_OVER || state.phase === Phase.GAME_OVER) return false;
     }
@@ -862,7 +1082,32 @@ export class RulesEngine {
     return state.phase === Phase.ROUND_OVER || state.phase === Phase.GAME_OVER;
   }
 
-  _endRound(state, winner, ev) {
+  /** Termina la partida cuando el temporizador global llega a 0. Gana quien tenga menos puntos en la mano (y si es en pareja, gana su equipo). */
+  on_match_timeout(state) {
+    if (this._roundEnded(state) || state.phase === Phase.LOBBY || state.phase === Phase.RULE_SELECTION) return [];
+    const ev = [{ type: 'match_timeout' }];
+    const hand_points = Array.from({ length: state.player_count }, (_, p) =>
+      state.hands[p].reduce((sum, c) => sum + c.points, 0)
+    );
+    const candidates = state.active_players.length
+      ? state.active_players
+      : Array.from({ length: state.player_count }, (_, i) => i);
+    let winner = candidates[0];
+    for (let i = 1; i < candidates.length; i++) {
+      const p = candidates[i];
+      if (hand_points[p] < hand_points[winner]
+        || (hand_points[p] === hand_points[winner] && state.hands[p].length < state.hands[winner].length)) {
+        winner = p;
+      }
+    }
+    return this._endRound(state, winner, ev, {
+      reason: 'match_timeout',
+      force_game_over: true,
+      hand_points,
+    });
+  }
+
+  _endRound(state, winner, ev, opts = null) {
     const isTeams = !!(state.teams && can_team_mode(state.player_count));
     const winTeam = isTeams ? team_of(winner, state.player_count) : -1;
     let pts = 0;
@@ -890,8 +1135,11 @@ export class RulesEngine {
     state.resume = null;
     state.pending_draw = 0;
     const wp = this.rules.win_points;
-    const done = wp === 0 || state.scores[winner] >= wp;
+    const done = !!(opts && opts.force_game_over) || wp === 0 || state.scores[winner] >= wp;
     state.phase = done ? Phase.GAME_OVER : Phase.ROUND_OVER;
+    const extra = {};
+    if (opts && opts.reason) extra.reason = opts.reason;
+    if (opts && Array.isArray(opts.hand_points)) extra.hand_points = opts.hand_points.slice();
     ev.push({
       type: 'round_over',
       winner,
@@ -901,6 +1149,7 @@ export class RulesEngine {
       points: pts,
       scores: state.scores.slice(),
       hands: state.hands.map((h) => h.length),
+      ...extra,
     });
     if (done) {
       ev.push({
@@ -910,6 +1159,7 @@ export class RulesEngine {
         team_members: isTeams ? teamMembers : [winner],
         teams: isTeams,
         scores: state.scores.slice(),
+        ...extra,
       });
     }
     return ev;

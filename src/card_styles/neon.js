@@ -1,18 +1,36 @@
 // Estilo de cartas: Neón Nocturno.
 //
-// Fondo oscuro cibernético con bordes luminosos y colores neón de alto contraste.
+// Fondo medianoche profundo con tubos de neón vibrantes de doble núcleo luminoso.
 import { CardColor, CardType } from '../card_data.js';
 import { CARD_TEX_W as W, CARD_TEX_H as H, CARD_FONT as FONT, rounded_rect as rounded } from './_shared.js';
 
 const COLORS = Object.freeze({
-  [CardColor.RED]: '#ff2e63',
-  [CardColor.BLUE]: '#00d9ff',
-  [CardColor.GREEN]: '#00e68a',
-  [CardColor.YELLOW]: '#ffe600',
-  [CardColor.WILD]: '#0b1020',
+  [CardColor.RED]: '#ff1f4b',
+  [CardColor.BLUE]: '#00a2ff',
+  [CardColor.GREEN]: '#00f56b',
+  [CardColor.YELLOW]: '#ffea00',
+  [CardColor.WILD]: '#090d1f',
 });
 
-function draw_discard_corner(g, x, y, rot, col) {
+function stroke_neon_tube(g, glowCol, outerW, coreW, blur, drawPath) {
+  g.save();
+  g.shadowColor = glowCol;
+  g.shadowBlur = blur;
+  g.strokeStyle = glowCol;
+  g.lineWidth = outerW;
+  drawPath();
+  g.stroke();
+
+  g.shadowBlur = blur * 0.45;
+  g.shadowColor = '#ffffff';
+  g.strokeStyle = '#ffffff';
+  g.lineWidth = coreW;
+  drawPath();
+  g.stroke();
+  g.restore();
+}
+
+function draw_discard_corner(g, x, y, rot) {
   g.save();
   g.translate(x, y);
   g.rotate(rot);
@@ -27,13 +45,15 @@ function draw_discard_corner(g, x, y, rot, col) {
     g.translate(cd.x, cd.y);
     g.rotate(cd.a);
     rounded(g, -22, -32, 44, 64, 7);
-    g.fillStyle = '#0d1526';
+    g.fillStyle = '#090f22';
     g.fill();
-    g.lineWidth = 4;
-    g.strokeStyle = col;
+    g.lineWidth = 4.2;
+    g.strokeStyle = '#ffffff';
     g.stroke();
     g.restore();
   }
+  g.shadowColor = '#ffffff';
+  g.shadowBlur = 8;
   g.strokeStyle = '#ffffff';
   g.lineWidth = 7;
   g.lineCap = 'round';
@@ -51,7 +71,7 @@ function draw_discard_corner(g, x, y, rot, col) {
   g.restore();
 }
 
-function draw_stack_card(g, cx, cy, col) {
+function draw_stack_card(g, cx, cy) {
   g.beginPath();
   g.moveTo(cx - 72, cy - 38);
   g.lineTo(cx + 88, cy - 38);
@@ -63,58 +83,77 @@ function draw_stack_card(g, cx, cy, col) {
   g.lineTo(cx - 84, cy - 26);
   g.quadraticCurveTo(cx - 82, cy - 38, cx - 72, cy - 38);
   g.closePath();
-  g.fillStyle = '#0d1526';
+  g.fillStyle = '#090f22';
   g.fill();
   g.lineWidth = 8;
-  g.strokeStyle = col;
+  g.strokeStyle = '#ffffff';
   g.lineJoin = 'round';
   g.stroke();
 }
 
-function draw_neon_bg(g, accentCol) {
-  const gr = g.createLinearGradient(0, 0, W, H);
-  gr.addColorStop(0, '#111a33');
-  gr.addColorStop(0.5, '#192547');
-  gr.addColorStop(1, '#0e162c');
-  g.fillStyle = gr;
+function draw_neon_bg(g, accentCol, glowTint) {
+  // Base medianoche profunda con resplandor radial vivo del color de la carta
+  g.fillStyle = '#060a18';
   g.fillRect(0, 0, W, H);
 
-  g.strokeStyle = 'rgba(255,255,255,0.085)';
-  g.lineWidth = 2.5;
+  const rg = g.createRadialGradient(W / 2, H / 2, 18, W / 2, H / 2, 420);
+  rg.addColorStop(0, glowTint);
+  rg.addColorStop(0.55, 'rgba(12, 20, 46, 0.72)');
+  rg.addColorStop(1, '#060a18');
+  g.fillStyle = rg;
+  g.fillRect(0, 0, W, H);
+
+  // Rejilla cibernética sutil
+  g.save();
+  g.strokeStyle = accentCol;
+  g.globalAlpha = 0.14;
+  g.lineWidth = 2;
   for (let p = 64; p < W; p += 64) {
     g.beginPath(); g.moveTo(p, 0); g.lineTo(p, H); g.stroke();
   }
   for (let p = 64; p < H; p += 64) {
     g.beginPath(); g.moveTo(0, p); g.lineTo(W, p); g.stroke();
   }
+  g.restore();
 
+  // Marco interior de tubo de neón luminoso con núcleo blanco
+  stroke_neon_tube(g, accentCol, 14, 4.5, 28, () => {
+    rounded(g, 34, 34, W - 68, H - 68, 36);
+  });
+}
+
+function draw_outer_neon_rim(g, rimCol) {
   g.save();
-  g.shadowColor = accentCol;
-  g.shadowBlur = 24;
-  g.strokeStyle = accentCol;
-  g.lineWidth = 11;
-  rounded(g, 34, 34, W - 68, H - 68, 36);
+  g.shadowColor = typeof rimCol === 'string' ? rimCol : '#00e5ff';
+  g.shadowBlur = 18;
+  g.strokeStyle = rimCol;
+  g.lineWidth = 9;
+  rounded(g, 5, 5, W - 10, H - 10, 60);
+  g.stroke();
+
+  g.shadowBlur = 0;
+  g.strokeStyle = 'rgba(255,255,255,0.55)';
+  g.lineWidth = 2.2;
+  rounded(g, 5, 5, W - 10, H - 10, 60);
   g.stroke();
   g.restore();
 }
 
 function draw_discard_all_face(g, col) {
-  draw_neon_bg(g, col);
+  draw_neon_bg(g, col, `${col}44`);
 
+  // Óvalo central blanco puro luminoso
   g.save();
   g.translate(W / 2, H / 2);
   g.rotate(-0.36);
-  g.shadowColor = col;
-  g.shadowBlur = 20;
-  g.lineWidth = 18;
-  g.strokeStyle = col;
-  g.beginPath();
-  g.ellipse(0, 0, 184, 280, 0, 0, Math.PI * 2);
-  g.stroke();
+  stroke_neon_tube(g, '#ffffff', 20, 9, 24, () => {
+    g.beginPath();
+    g.ellipse(0, 0, 184, 280, 0, 0, Math.PI * 2);
+  });
   g.restore();
 
   for (let i = 0; i < 4; i++) {
-    draw_stack_card(g, 178, 536 - i * 20, col);
+    draw_stack_card(g, 178, 536 - i * 20);
   }
 
   const fan = [
@@ -128,17 +167,17 @@ function draw_discard_all_face(g, col) {
     g.translate(cd.x, cd.y);
     g.rotate(cd.a);
     rounded(g, -48, -72, 96, 144, 12);
-    g.fillStyle = '#0d1526';
+    g.fillStyle = '#090f22';
     g.fill();
     g.lineWidth = 8.5;
-    g.strokeStyle = col;
+    g.strokeStyle = '#ffffff';
     g.stroke();
     g.restore();
   }
 
   g.save();
   g.shadowColor = '#ffffff';
-  g.shadowBlur = 12;
+  g.shadowBlur = 14;
   g.strokeStyle = '#ffffff';
   g.lineWidth = 11;
   g.lineCap = 'round';
@@ -155,8 +194,8 @@ function draw_discard_all_face(g, col) {
   g.fill();
   g.restore();
 
-  draw_discard_corner(g, 114, 108, 0, col);
-  draw_discard_corner(g, W - 114, H - 108, Math.PI, col);
+  draw_discard_corner(g, 114, 108, 0);
+  draw_discard_corner(g, W - 114, H - 108, Math.PI);
 }
 
 export default {
@@ -166,77 +205,81 @@ export default {
   badge: 'Especial',
   icon: '⚡',
   name: 'Neón Nocturno',
-  subtitle: 'Bordes luminosos cibernéticos',
-  thumb: 'linear-gradient(145deg,#090d1a 0%,#11182c 52%,#00d9ff 76%,#ff2e63 100%)',
+  subtitle: 'Tubos luminosos de alto brillo',
+  thumb: 'linear-gradient(145deg,#ff1f4b 0%,#00a2ff 36%,#00f56b 68%,#ffea00 100%)',
   colors: COLORS,
-  highlight: Object.freeze({ mode: 'cyber_laser', color: '#00e5ff', accent: '#ff2e63', lift: 0.22, pulseSpeed: 5.2 }),
+  highlight: Object.freeze({ mode: 'cyber_laser', color: '#00f0ff', accent: '#ff2a85', lift: 0.24, pulseSpeed: 5.2 }),
 
   draw_back(g) {
-    g.fillStyle = '#1e293b';
+    g.fillStyle = '#050814';
     g.fillRect(0, 0, W, H);
     g.save();
-    rounded(g, 18, 18, W - 36, H - 36, 44);
+    rounded(g, 14, 14, W - 28, H - 28, 48);
     g.clip();
-    draw_neon_bg(g, '#00d9ff');
+    draw_neon_bg(g, '#00f0ff', 'rgba(0, 240, 255, 0.26)');
 
     g.save();
     g.translate(W / 2, H / 2);
     g.rotate(-0.42);
     const ringGr = g.createLinearGradient(-190, -240, 190, 240);
-    ringGr.addColorStop(0, '#ff2e63');
+    ringGr.addColorStop(0, '#ff2a85');
     ringGr.addColorStop(0.5, '#a855f7');
-    ringGr.addColorStop(1, '#00d9ff');
-    g.fillStyle = '#090d1a';
+    ringGr.addColorStop(1, '#00f0ff');
+    g.fillStyle = '#070b1a';
     g.beginPath();
     g.ellipse(0, 0, 188, 286, 0, 0, Math.PI * 2);
     g.fill();
-    g.shadowColor = '#ff2e63';
-    g.shadowBlur = 24;
-    g.lineWidth = 18;
+    g.shadowColor = '#ff2a85';
+    g.shadowBlur = 32;
+    g.lineWidth = 20;
     g.strokeStyle = ringGr;
+    g.stroke();
+    g.shadowColor = '#ffffff';
+    g.shadowBlur = 10;
+    g.lineWidth = 5;
+    g.strokeStyle = '#ffffff';
     g.stroke();
 
     g.rotate(0.18);
-    g.font = FONT.replace('{px}', '134');
+    g.font = FONT.replace('{px}', '136');
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.shadowColor = '#00d9ff';
-    g.shadowBlur = 22;
+    g.shadowColor = '#00f0ff';
+    g.shadowBlur = 28;
     g.lineWidth = 18;
-    g.strokeStyle = '#050811';
+    g.strokeStyle = '#050814';
     g.strokeText('UNO', 0, 6);
-    g.fillStyle = '#00e5ff';
+    g.fillStyle = '#ffffff';
     g.fillText('UNO', 0, 6);
     g.restore();
     g.restore();
 
-    g.strokeStyle = '#64748b';
-    g.lineWidth = 8;
-    rounded(g, 4, 4, W - 8, H - 8, 60);
-    g.stroke();
+    const backRim = g.createLinearGradient(0, 0, W, H);
+    backRim.addColorStop(0, '#00f0ff');
+    backRim.addColorStop(0.5, '#a855f7');
+    backRim.addColorStop(1, '#ff2a85');
+    draw_outer_neon_rim(g, backRim);
   },
 
   draw_front(g, card, m) {
     const wild = card.color === CardColor.WILD;
-    g.fillStyle = '#1e293b';
+    const col = COLORS[card.color];
+
+    g.fillStyle = '#050814';
     g.fillRect(0, 0, W, H);
     g.save();
-    rounded(g, 18, 18, W - 36, H - 36, 44);
+    rounded(g, 14, 14, W - 28, H - 28, 48);
     g.clip();
 
     if (card.type === CardType.DISCARD_ALL && !wild) {
-      draw_discard_all_face(g, COLORS[card.color]);
+      draw_discard_all_face(g, col);
       g.restore();
-      g.strokeStyle = '#64748b';
-      g.lineWidth = 8;
-      rounded(g, 4, 4, W - 8, H - 8, 60);
-      g.stroke();
+      draw_outer_neon_rim(g, col);
       return;
     }
 
-    const col = COLORS[card.color];
     if (wild) {
-      draw_neon_bg(g, '#c084fc');
+      draw_neon_bg(g, '#c084fc', 'rgba(192, 132, 252, 0.28)');
       g.save();
       g.translate(W / 2, H / 2);
       g.rotate(-0.38);
@@ -249,58 +292,54 @@ export default {
         g.fillStyle = cHex;
         g.beginPath();
         g.moveTo(0, 0);
-        g.arc(0, 0, 182, at * Math.PI, (at + 0.5) * Math.PI);
+        g.arc(0, 0, 184, at * Math.PI, (at + 0.5) * Math.PI);
         g.closePath();
         g.fill();
       }
-      g.fillStyle = 'rgba(9,13,26,0.58)';
+      g.fillStyle = 'rgba(6, 10, 24, 0.24)';
       g.beginPath();
-      g.arc(0, 0, 128, 0, Math.PI * 2);
+      g.arc(0, 0, 124, 0, Math.PI * 2);
       g.fill();
-      g.shadowColor = '#ffffff';
-      g.shadowBlur = 16;
-      g.lineWidth = 14;
-      g.strokeStyle = '#f8fafc';
-      g.beginPath();
-      g.ellipse(0, 0, 180, 260, 0, 0, Math.PI * 2);
-      g.stroke();
+      stroke_neon_tube(g, '#ffffff', 18, 7, 22, () => {
+        g.beginPath();
+        g.ellipse(0, 0, 180, 262, 0, 0, Math.PI * 2);
+      });
       g.restore();
     } else {
-      draw_neon_bg(g, col);
+      draw_neon_bg(g, col, `${col}52`);
       g.save();
       g.translate(W / 2, H / 2);
       g.rotate(-0.38);
-      g.fillStyle = 'rgba(255,255,255,0.13)';
+      g.fillStyle = `${col}2c`;
       g.beginPath();
       g.ellipse(0, 0, 178, 270, 0, 0, Math.PI * 2);
       g.fill();
-      g.shadowColor = col;
-      g.shadowBlur = 24;
-      g.lineWidth = 15;
-      g.strokeStyle = col;
-      g.stroke();
+      stroke_neon_tube(g, col, 20, 6, 30, () => {
+        g.beginPath();
+        g.ellipse(0, 0, 178, 270, 0, 0, Math.PI * 2);
+      });
       g.restore();
     }
 
-    const size = m.big.length >= 3 ? 150 : (m.big.length === 2 ? 212 : 264);
+    const size = m.big.length >= 3 ? 152 : (m.big.length === 2 ? 216 : 268);
     const dy = m.small ? -26 : 12;
     g.save();
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.font = FONT.replace('{px}', String(size));
-    g.shadowColor = wild ? '#ffffff' : col;
-    g.shadowBlur = 22;
+    g.shadowColor = wild ? '#c084fc' : col;
+    g.shadowBlur = 30;
     g.lineWidth = 20;
-    g.strokeStyle = '#050811';
+    g.strokeStyle = '#050814';
     g.strokeText(m.big, W / 2, H / 2 + dy);
     g.fillStyle = '#ffffff';
     g.fillText(m.big, W / 2, H / 2 + dy);
     if (m.small) {
       g.font = FONT.replace('{px}', '66');
       g.lineWidth = 12;
-      g.strokeStyle = '#050811';
+      g.strokeStyle = '#050814';
       g.strokeText(m.small, W / 2, H / 2 + 112);
-      g.fillStyle = wild ? '#f8fafc' : col;
+      g.fillStyle = '#ffffff';
       g.fillText(m.small, W / 2, H / 2 + 112);
     }
     g.restore();
@@ -308,11 +347,11 @@ export default {
     const corner = card.type === CardType.WILD ? '★' : m.big;
     g.save();
     g.font = FONT.replace('{px}', corner.length >= 3 ? '56' : '82');
-    g.fillStyle = wild ? '#f8fafc' : col;
-    g.strokeStyle = '#050811';
+    g.fillStyle = '#ffffff';
+    g.strokeStyle = '#050814';
     g.lineWidth = 8;
     g.shadowColor = wild ? '#c084fc' : col;
-    g.shadowBlur = 12;
+    g.shadowBlur = 16;
     g.textAlign = 'left';
     g.textBaseline = 'top';
     g.strokeText(corner, 54, 48);
@@ -324,9 +363,15 @@ export default {
     g.restore();
 
     g.restore();
-    g.strokeStyle = '#64748b';
-    g.lineWidth = 8;
-    rounded(g, 4, 4, W - 8, H - 8, 60);
-    g.stroke();
+    if (wild) {
+      const wildRim = g.createLinearGradient(0, 0, W, H);
+      wildRim.addColorStop(0, '#ff1f4b');
+      wildRim.addColorStop(0.33, '#ffea00');
+      wildRim.addColorStop(0.66, '#00f56b');
+      wildRim.addColorStop(1, '#00a2ff');
+      draw_outer_neon_rim(g, wildRim);
+    } else {
+      draw_outer_neon_rim(g, col);
+    }
   },
 };

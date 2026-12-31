@@ -5,15 +5,19 @@ import { RuleSettings } from './rule_settings.js';
 import { BotAI } from './bot_ai.js';
 import { Rng } from './rng.js';
 
-export const TURN_SECONDS = 20;
+export const TURN_SECONDS = 10;
 export const CHOICE_SECONDS = 10;
 
 export class GameSession {
-  constructor({ player_count = 2, rules = null, seed = null, bot_seats = null, names = null, auto_bot_on_timeout = false, teams = false } = {}) {
+  constructor({ player_count = 2, rules = null, seed = null, bot_seats = null, names = null, auto_bot_on_timeout = false, teams = false, session_wins = null } = {}) {
     this.seed = (seed === null || seed === undefined) ? Rng.randomSeed() : seed;
     this.rules = rules ? rules.clone() : RuleSettings.classic();
     this.state = new GameState(player_count, this.seed);
     this.state.teams = !!teams;
+    this.session_wins = Array.isArray(session_wins)
+      ? Array.from({ length: player_count }, (_, i) => Math.max(0, Number(session_wins[i]) || 0))
+      : Array.from({ length: player_count }, () => 0);
+    this.state.session_wins = this.session_wins.slice();
     this.engine = new RulesEngine(this.rules);
     this.bot_rng = new Rng((this.seed ^ 0x9e3779b9) >>> 0);
     this.bot = new BotAI(this.bot_rng);
@@ -25,6 +29,9 @@ export class GameSession {
     this.paused = false;
     this.timer = -1;
     this.timer_total = CHOICE_SECONDS;
+    this.match_timer = -1;
+    this.match_timer_total = 0;
+    this._match_timer_started = false;
     this.actor = -1;
     this.actor_kind = '';
     this.bot_delay = -1;
@@ -52,7 +59,7 @@ export class GameSession {
    *
    * Hay que rearmar el reloj en el acto si justo le tocaba a ese asiento. El
    * rearme normal solo mira si ha cambiado el turno, asi que sin esto la mesa
-   * se quedaria esperando a quien ya no esta hasta agotar los 20 segundos del
+   * se quedaria esperando a quien ya no esta hasta agotar los 10 segundos del
    * turno, que desde fuera se ve como que el juego se ha colgado.
    *
    * Devuelve si hubo cambio, para no repetir trabajo en cada latido.
@@ -65,11 +72,8 @@ export class GameSession {
     if (this.actor === seat && !this.finished) {
       if (v) { this.bot_delay = this.bot.think_delay(); this.timer = -1; }
       else {
-        let turnLimit = (this.rules && typeof this.rules.turn_time === 'number') ? this.rules.turn_time : 0;
-        if (this.auto_bot_on_timeout && turnLimit <= 0) turnLimit = TURN_SECONDS;
-        const fallback = this.actor_kind === 'turn' ? turnLimit : CHOICE_SECONDS;
-        this.timer = fallback > 0 ? fallback : -1;
-        this.timer_total = fallback;
+        const fallback = this.actor_kind === 'turn' ? TURN_SECONDS : CHOICE_SECONDS;
+        this.timer = this.timer_total > 0 ? this.timer_total : fallback;
         this.bot_delay = -1;
       }
     }
@@ -78,11 +82,21 @@ export class GameSession {
   get phase() { return this.state.phase; }
   get finished() { return this.state.phase === Phase.GAME_OVER; }
 
-  start_round() { return this._emit(this.engine.start_round(this.state, this.rules)); }
+  start_round() {
+    if (!this._match_timer_started) {
+      const mins = Number(this.rules && this.rules.match_time) || 0;
+      this.match_timer = mins > 0 ? mins * 60 : -1;
+      this.match_timer_total = mins > 0 ? mins * 60 : 0;
+      this._match_timer_started = true;
+    }
+    this.state.session_wins = this.session_wins.slice();
+    return this._emit(this.engine.start_round(this.state, this.rules));
+  }
 
   /** Siguiente ronda conservando puntos (win_points 250/500). */
   next_round() {
     if (this.state.phase !== Phase.ROUND_OVER) return [];
+    this.state.session_wins = this.session_wins.slice();
     return this._emit(this.engine.start_round(this.state, this.rules));
   }
 
@@ -103,10 +117,29 @@ export class GameSession {
   catch_uno(player, target) { return this._human_blocked(player) ? [] : this._emit(this.engine.catch_uno(this.state, player, target)); }
 
   // ------------------------------------------------------------------ reloj
+  /** Avanza solo el reloj global de la partida mientras se reproducen animaciones. */
+  tick_match_only(delta) {
+    if (this.paused || this.finished || this.match_timer <= 0) return;
+    const st = this.state;
+    if (st.phase === Phase.LOBBY || st.phase === Phase.RULE_SELECTION) return;
+    this.match_timer = Math.max(0.05, this.match_timer - delta);
+  }
+
   tick(delta) {
     if (this.paused || this.finished) return [];
     const st = this.state;
     let ev = [];
+
+    // Temporizador global de la partida: corre de forma continua hasta llegar a 0.
+    if (this.match_timer >= 0 && st.phase !== Phase.LOBBY && st.phase !== Phase.RULE_SELECTION) {
+      this.match_timer = Math.max(0, this.match_timer - delta);
+      if (this.match_timer <= 0) {
+        this.match_timer = 0;
+        ev = ev.concat(this.engine.on_match_timeout(st));
+        this._rearm();
+        return ev;
+      }
+    }
 
     // La ventana de UNO corre en paralelo y no bloquea el turno.
     const w = st.uno_window;
@@ -188,26 +221,17 @@ export class GameSession {
       return;
     }
 
-    let turnLimit = (this.rules && typeof this.rules.turn_time === 'number') ? this.rules.turn_time : 0;
-    if (this.auto_bot_on_timeout && turnLimit <= 0) turnLimit = TURN_SECONDS;
-
     let actor = -1, kind = '', limit = CHOICE_SECONDS;
     switch (st.phase) {
       case Phase.PLAYING:
-        actor = st.current; kind = 'turn'; limit = turnLimit; break;
+        actor = st.current; kind = 'turn'; limit = TURN_SECONDS; break;
       case Phase.CHOOSING_COLOR:
         actor = st.pending_roulette ? st.current : (st.resume ? st.resume.player : st.current);
-        kind = 'color';
-        limit = turnLimit === 0 ? 0 : Math.min(CHOICE_SECONDS, Math.max(5, turnLimit));
-        break;
+        kind = 'color'; break;
       case Phase.CHOOSING_SWAP_TARGET:
-        actor = st.resume ? st.resume.player : st.current; kind = 'swap';
-        limit = turnLimit === 0 ? 0 : Math.min(CHOICE_SECONDS, Math.max(5, turnLimit));
-        break;
+        actor = st.resume ? st.resume.player : st.current; kind = 'swap'; break;
       case Phase.CHALLENGING:
-        actor = st.challenge_data ? st.challenge_data.target : st.current; kind = 'challenge';
-        limit = turnLimit === 0 ? 0 : Math.min(CHOICE_SECONDS, Math.max(5, turnLimit));
-        break;
+        actor = st.challenge_data ? st.challenge_data.target : st.current; kind = 'challenge'; break;
       default:
         this.timer = -1; this.bot_delay = -1; return;
     }
@@ -215,20 +239,8 @@ export class GameSession {
     const changed = (actor !== this.actor || kind !== this.actor_kind);
     this.actor = actor; this.actor_kind = kind;
     if (changed || (this.timer < 0 && this.bot_delay < 0)) {
-      if (this.is_bot(actor)) {
-        this.bot_delay = this.bot.think_delay();
-        this.timer = -1;
-        this.timer_total = limit;
-      } else {
-        if (limit > 0) {
-          this.timer = limit;
-          this.timer_total = limit;
-        } else {
-          this.timer = -1;
-          this.timer_total = 0;
-        }
-        this.bot_delay = -1;
-      }
+      if (this.is_bot(actor)) { this.bot_delay = this.bot.think_delay(); this.timer = -1; this.timer_total = limit; }
+      else { this.timer = limit; this.timer_total = limit; this.bot_delay = -1; }
     }
 
     // Programa los bots alrededor de la ventana de UNO.
