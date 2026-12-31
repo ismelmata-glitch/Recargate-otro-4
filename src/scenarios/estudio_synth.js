@@ -26,7 +26,7 @@ function estudio_synth_tex() {
   g.strokeStyle = '#22d3ee';
   g.lineWidth = 12;
   g.beginPath(); g.arc(512, 512, 466, 0, Math.PI * 2); g.stroke();
-  g.strokeStyle = '#fb923c';
+  g.strokeStyle = '#22d3ee';
   g.lineWidth = 5;
   g.beginPath(); g.arc(512, 512, 374, 0, Math.PI * 2); g.stroke();
   return finish(c, true);
@@ -38,7 +38,7 @@ export default {
   badge: 'Horizonte',
   name: 'Atardecer Synthwave',
   subtitle: 'Sol ochentero y autopista magenta',
-  thumb: 'linear-gradient(180deg,#120428 0%,#c026d3 52%,#fb923c 100%)',
+  thumb: 'linear-gradient(180deg,#120428 0%,#c026d3 52%,#22d3ee 100%)',
   icon: '🌅',
   build(w) {
     const G = w.group;
@@ -47,7 +47,7 @@ export default {
     w.hemi.color.setHex(0x22d3ee);
     w.hemi.groundColor.setHex(0xdb2777);
     w.hemi.intensity = 0.96;
-    w.sun.color.setHex(0xfed7aa);
+    w.sun.color.setHex(0xbae6fd);
     w.sun.intensity = 0.92;
     w.accent.color.setHex(0xf472b6);
     w.accent.intensity = 1.45;
@@ -70,7 +70,7 @@ export default {
     mesaRim.position.set(0, TABLE_TOP_Y - 0.12, 0);
     G.add(mesaRim);
 
-    const sun = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfb923c }));
+    const sun = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
     sun.position.set(0, TABLE_TOP_Y + 3.5, -16.5);
     sun.scale.set(4.2, 4.2, 0.65);
     G.add(sun);

@@ -10,25 +10,26 @@ export default create_themed_style({
   icon: '🌅',
   name: 'Atardecer Synthwave',
   subtitle: 'Sol ochentero y autopista magenta',
-  thumb: 'linear-gradient(180deg,#120428 0%,#c026d3 52%,#fb923c 100%)',
+  thumb: 'linear-gradient(180deg,#120428 0%,#c026d3 52%,#22d3ee 100%)',
   colors: {
     [CardColor.RED]: '#ec4899',
     [CardColor.BLUE]: '#2563eb',
     [CardColor.GREEN]: '#10b981',
-    [CardColor.YELLOW]: '#fb923c',
+    [CardColor.YELLOW]: '#22d3ee',
     [CardColor.WILD]: '#120428',
   },
-  colorNames: ['Magenta', 'Cian', 'Láser', 'Atardecer'],
-  highlight: { mode: 'cyber_laser', color: '#fb923c', accent: '#f472b6', lift: 0.22, pulseSpeed: 4.6 },
-  outerBg: '#3b0764',
+  colorNames: ['Magenta', 'Cian', 'Láser', 'Neón'],
+  highlight: { mode: 'cyber_laser', color: '#22d3ee', accent: '#f472b6', lift: 0.22, pulseSpeed: 4.6 },
+  outerBg: '#581c87',
   backBg: '#120428',
-  rimStroke: '#fb923c',
+  rimStroke: (hex) => hex,
+  backRimStroke: '#22d3ee',
   darkOval: true,
   ovalFill: 'rgba(18,4,40,0.88)',
   ovalStroke: (hex) => hex,
   ovalStrokeWidth: 14,
   wildCenterTint: 'rgba(18,4,40,0.52)',
-  wildOvalStroke: '#fdba74',
+  wildOvalStroke: '#22d3ee',
   textStroke: '#070212',
   cornerStroke: '#070212',
   backOvalFill: '#c026d3',
@@ -36,10 +37,10 @@ export default create_themed_style({
   backOvalWidth: 12,
   backUnoFill: '#fdf4ff',
   backUnoStroke: '#070212',
-  discardCardFill: '#3b0764',
-  discardCardStroke: '#fb923c',
+  discardCardFill: '#581c87',
+  discardCardStroke: (hex) => hex,
   discardArrowColor: '#22d3ee',
-  discardOvalStroke: '#fb923c',
+  discardOvalStroke: (hex) => hex,
 
   draw_bg(g, { hex, wild, W, H, isBack }) {
     const bg = g.createLinearGradient(0, 0, W, H);
@@ -57,10 +58,11 @@ export default create_themed_style({
     for (let y = 0; y < H; y += 48) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
     g.globalAlpha = 1;
 
-    // Marco neón
-    g.shadowColor = isBack || wild ? '#22d3ee' : '#fb923c';
+    // Marco neón con el mismo color de la carta
+    const frameCol = isBack || wild ? '#22d3ee' : hex;
+    g.shadowColor = frameCol;
     g.shadowBlur = 16;
-    g.strokeStyle = isBack || wild ? '#22d3ee' : '#fb923c';
+    g.strokeStyle = frameCol;
     g.lineWidth = 10;
     rounded_rect(g, 30, 30, W - 60, H - 60, 22);
     g.stroke();
@@ -85,9 +87,9 @@ export default create_themed_style({
     g.restore();
   },
 
-  draw_frame(g, { W, H }) {
+  draw_frame(g, { hex, wild, W, H, isBack }) {
     g.save();
-    g.fillStyle = '#22d3ee';
+    g.fillStyle = isBack || wild ? '#22d3ee' : hex;
     for (const [cx, cy] of [[68, 68], [W - 68, 68], [68, H - 68], [W - 68, H - 68]]) {
       g.fillRect(cx - 8, cy - 8, 16, 16);
     }

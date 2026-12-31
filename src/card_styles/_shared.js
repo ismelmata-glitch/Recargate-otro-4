@@ -598,7 +598,7 @@ export function create_themed_style(spec) {
       spec.draw_frame?.(g, { hex: this.colors[CardColor.WILD], wild: true, colors: this.colors, W, H, isBack: true });
       g.restore();
 
-      g.strokeStyle = spec.backRimStroke || rimCol;
+      g.strokeStyle = spec.backRimStroke || (typeof rimCol === 'function' ? rimCol(this.colors[CardColor.WILD]) : rimCol);
       g.lineWidth = rimW;
       rounded_rect(g, 5, 5, W - 10, H - 10, 60);
       g.stroke();
@@ -607,8 +607,10 @@ export function create_themed_style(spec) {
     draw_front(g, card, m) {
       const wild = card.color === CardColor.WILD;
       const hex = this.colors[card.color];
+      const frontRim = typeof rimCol === 'function' ? rimCol(hex) : rimCol;
+      const frontOuter = typeof outerCol === 'function' ? outerCol(hex) : outerCol;
 
-      g.fillStyle = outerCol;
+      g.fillStyle = frontOuter;
       g.fillRect(0, 0, W, H);
 
       g.save();
@@ -623,7 +625,7 @@ export function create_themed_style(spec) {
         draw_discard_all_core(g, hex, spec);
         spec.draw_frame?.(g, { hex, wild, colors: this.colors, W, H, isBack: false, card });
         g.restore();
-        g.strokeStyle = rimCol;
+        g.strokeStyle = frontRim;
         g.lineWidth = rimW;
         rounded_rect(g, 5, 5, W - 10, H - 10, 60);
         g.stroke();
@@ -725,7 +727,7 @@ export function create_themed_style(spec) {
       spec.draw_frame?.(g, { hex, wild, colors: this.colors, W, H, isBack: false, card });
       g.restore();
 
-      g.strokeStyle = rimCol;
+      g.strokeStyle = frontRim;
       g.lineWidth = rimW;
       rounded_rect(g, 5, 5, W - 10, H - 10, 60);
       g.stroke();

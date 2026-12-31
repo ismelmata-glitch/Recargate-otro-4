@@ -6,24 +6,24 @@ import { CardColor } from '../src/card_data.js';
 import { hand_card_slot, hand_hover_pose, hand_z_step } from '../src/hand_layout.js';
 
 test('escenarios modulares registrados sin duplicados ni fugas de arranque', () => {
-  assert.equal(SCENARIOS.length, 20);
+  assert.equal(SCENARIOS.length, 32);
   const ids = new Set(SCENARIOS.map((s) => s.id));
-  assert.equal(ids.size, 20);
-  assert.equal(get_scenario(DEFAULT_SCENARIO).id, 'clasico');
-  assert.equal(get_scenario('inexistente').id, 'clasico');
-  assert.equal(is_planet('clasico'), true);
+  assert.equal(ids.size, 32);
+  assert.equal(get_scenario(DEFAULT_SCENARIO).id, 'tierra');
+  assert.equal(get_scenario('inexistente').id, 'tierra');
+  assert.equal(is_planet('tierra'), true);
   assert.equal(is_planet('alfombra'), false);
   assert.equal(is_planet('cafeteria'), false);
-  assert.equal(SCENARIOS.filter((s) => s.cat === 'planet').length, 9);
-  assert.equal(SCENARIOS.filter((s) => s.cat === 'interior').length, 11);
+  assert.equal(SCENARIOS.filter((s) => s.cat === 'planet').length, 10);
+  assert.equal(SCENARIOS.filter((s) => s.cat === 'interior').length, 22);
 });
 
 test('estilos de cartas por escenario mas especiales registrados y conmutables', () => {
-  assert.equal(CARD_STYLES.length, 22);
+  assert.equal(CARD_STYLES.length, 34);
   const ids = new Set(CARD_STYLES.map((s) => s.id));
-  assert.equal(ids.size, 22);
-  assert.equal(CARD_STYLES.filter((s) => s.cat === 'planet').length, 9);
-  assert.equal(CARD_STYLES.filter((s) => s.cat === 'interior').length, 11);
+  assert.equal(ids.size, 34);
+  assert.equal(CARD_STYLES.filter((s) => s.cat === 'planet').length, 10);
+  assert.equal(CARD_STYLES.filter((s) => s.cat === 'interior').length, 22);
   assert.equal(CARD_STYLES.filter((s) => s.cat === 'special').length, 2);
 
   for (const sc of SCENARIOS) {

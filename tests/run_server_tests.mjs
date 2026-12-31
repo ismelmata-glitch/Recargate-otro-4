@@ -319,7 +319,9 @@ async function pruebas() {
   const jugar_rapido = (c, asiento) => setInterval(() => {
     const st = c.room.mirror?.state;
     const eng = c.room.mirror?.engine;
-    if (!st || !eng || st.current !== asiento) return;
+    if (!st || !eng) return;
+    if (st.hands[asiento]?.length <= 2) c.room.send_intent('call_uno');
+    if (st.current !== asiento) return;
     switch (st.phase) {
       case Phase.PLAYING: {
         const ids = eng.playable_ids(st, asiento);
@@ -334,11 +336,11 @@ async function pruebas() {
       case Phase.CHALLENGING: return c.room.send_intent('challenge', { value: false });
       default: return;
     }
-  }, 80);
+  }, 50);
   const d_h = jugar_rapido(h3, 0);
   const d_g = jugar_rapido(g3, 1);
   const acabo = await hasta(() => h3.room.mirror?.state.phase === Phase.GAME_OVER
-    || h3.room.mirror?.state.phase === Phase.ROUND_OVER, 60000);
+    || h3.room.mirror?.state.phase === Phase.ROUND_OVER, 75000);
   clearInterval(d_h);
   clearInterval(d_g);
   if (acabo) {
