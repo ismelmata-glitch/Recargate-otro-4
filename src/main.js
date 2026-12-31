@@ -277,6 +277,7 @@ class Game {
       { key: 'jump_in', kind: 'bool' },
       { key: 'challenge_wild4', kind: 'bool' },
       { key: 'uno_penalty_cards', kind: 'step', min: 0, max: 6 },
+      { key: 'turn_time', kind: 'time' },
       { key: 'win_points', kind: 'seg', options: [['Una ronda', 0], ['250', 250], ['500', 500]] },
     ];
     list.innerHTML = '';
@@ -309,6 +310,59 @@ class Game {
           b.addEventListener('click', () => { this.rules[d.key] = val; this.audio.click(); this.refresh_rules(); });
           ctrl.appendChild(b);
         }
+      } else if (d.kind === 'time') {
+        ctrl = document.createElement('div');
+        ctrl.className = 'rule-time-group';
+
+        const seg = document.createElement('div');
+        seg.className = 'seg';
+        const opts = [
+          ['Sin límite', 0],
+          ['5s', 5],
+          ['7s', 7],
+          ['10s', 10],
+          ['Minutos', 60],
+        ];
+        for (const [text, val] of opts) {
+          const b = document.createElement('button');
+          b.textContent = text;
+          b.dataset.val = String(val);
+          b.addEventListener('click', () => {
+            if (val === 60) {
+              if (this.rules.turn_time < 60) this.rules.turn_time = 60;
+            } else {
+              this.rules.turn_time = val;
+            }
+            this.audio.click();
+            this.refresh_rules();
+          });
+          seg.appendChild(b);
+        }
+
+        const minStepper = document.createElement('div');
+        minStepper.className = 'stepper time-stepper';
+        const minus = document.createElement('button'); minus.textContent = '−';
+        const valSpan = document.createElement('span');
+        const plus = document.createElement('button'); plus.textContent = '+';
+        minus.addEventListener('click', () => {
+          const currentMins = Math.max(1, Math.round((this.rules.turn_time || 60) / 60));
+          const nextMins = Math.max(1, currentMins - 1);
+          this.rules.turn_time = nextMins * 60;
+          this.audio.click();
+          this.refresh_rules();
+        });
+        plus.addEventListener('click', () => {
+          const currentMins = Math.max(1, Math.round((this.rules.turn_time || 60) / 60));
+          const nextMins = Math.min(10, currentMins + 1);
+          this.rules.turn_time = nextMins * 60;
+          this.audio.click();
+          this.refresh_rules();
+        });
+        minStepper.append(minus, valSpan, plus);
+        ctrl.append(seg, minStepper);
+        ctrl.segEl = seg;
+        ctrl.minStepperEl = minStepper;
+        ctrl.valSpan = valSpan;
       } else {
         ctrl = document.createElement('div');
         ctrl.className = 'stepper';
@@ -339,6 +393,17 @@ class Game {
       if (def.kind === 'bool') ctrl.classList.toggle('on', !disabled && !!this.rules[def.key]);
       else if (def.kind === 'seg') {
         for (const b of ctrl.children) b.classList.toggle('sel', String(this.rules[def.key]) === b.dataset.val);
+      } else if (def.kind === 'time') {
+        const cur = Number(this.rules.turn_time) || 0;
+        const isMins = cur >= 60;
+        for (const b of ctrl.segEl.children) {
+          const val = Number(b.dataset.val);
+          if (val === 60) b.classList.toggle('sel', isMins);
+          else b.classList.toggle('sel', !isMins && cur === val);
+        }
+        ctrl.minStepperEl.style.display = isMins ? 'inline-flex' : 'none';
+        const mins = Math.max(1, Math.round((cur || 60) / 60));
+        ctrl.valSpan.textContent = `${mins} min`;
       } else ctrl.valEl.textContent = String(this.rules[def.key]);
     }
     $('preset-tag').textContent = this.rules.preset_name;
@@ -1882,7 +1947,15 @@ class Game {
     const s = this.session;
     if (!s || s.actor < 0) { this.hud.set_timer(null); return; }
     if (s.is_bot(s.actor)) { this.hud.set_timer(`${s.names[s.actor]} está pensando…`); }
-    else if (s.timer >= 0) this.hud.set_timer(`${Math.ceil(s.timer)} s`);
+    else if (s.timer >= 0) {
+      if (s.timer >= 60) {
+        const m = Math.floor(s.timer / 60);
+        const sec = Math.ceil(s.timer % 60);
+        this.hud.set_timer(`${m}:${sec < 10 ? '0' : ''}${sec}`);
+      } else {
+        this.hud.set_timer(`${Math.ceil(s.timer)} s`);
+      }
+    }
     else this.hud.set_timer(null);
     const p = this.hud.pins[s.actor];
     if (p && !s.is_bot(s.actor)) {

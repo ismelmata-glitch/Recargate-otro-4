@@ -10,6 +10,7 @@
     "build": "node tools/build_sw.mjs && node tools/build_dist.mjs",
     "servidor": "node server/server.mjs --port=9080",
     "pruebas": "node tests/run_tests.mjs && node tests/run_net_tests.mjs && node tests/run_server_tests.mjs",
+    "lint": "node --check server/server.mjs src/main.js src/rules_engine.js src/deck_builder.js src/rule_settings.js src/game_session.js",
     "sw": "node tools/build_sw.mjs",
     "iconos": "node tools/make_icons.mjs"
   },

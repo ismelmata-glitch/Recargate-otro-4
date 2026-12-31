@@ -72,9 +72,9 @@ export class RulesEngine {
     state.round_number += 1;
     state.phase = Phase.DEALING;
 
-    for (let n = 0; n < 7; n++) {
-      for (let p = 0; p < state.player_count; p++) state.hands[p].push(state.deck.pop());
-    }
+    // Reparto dinamico y entretenido: garantiza variedad de colores y 1-2
+    // cartas de accion/comodin para cada jugador, evitando manos monotonas o atascadas.
+    this._dealFunHands(state);
 
     // La primera carta del descarte debe ser un numero.
     let first = state.deck.pop();
@@ -738,12 +738,64 @@ export class RulesEngine {
     ev.push({ type: 'turn_changed', player: state.current, fresh: true });
   }
 
+  _dealFunHands(state) {
+    const P = state.player_count;
+    state.hands = Array.from({ length: P }, () => []);
+
+    // 1. Asignar hasta 2 cartas dinamicas (acciones o comodines) por jugador
+    for (let p = 0; p < P; p++) {
+      const specialTarget = 2;
+      for (let s = 0; s < specialTarget; s++) {
+        const idx = state.deck.findIndex((c) => c.is_action || c.is_wild);
+        if (idx >= 0) {
+          state.hands[p].push(state.deck.splice(idx, 1)[0]);
+        }
+      }
+    }
+
+    // 2. Completar las manos hasta 7 cartas con numeros de colores balanceados
+    for (let p = 0; p < P; p++) {
+      while (state.hands[p].length < 7 && state.deck.length > 0) {
+        const colorCounts = [0, 0, 0, 0];
+        for (const c of state.hands[p]) {
+          if (c.color >= 0 && c.color < 4) colorCounts[c.color]++;
+        }
+        let minCol = 0;
+        let minVal = colorCounts[0];
+        for (let col = 1; col < 4; col++) {
+          if (colorCounts[col] < minVal) {
+            minVal = colorCounts[col];
+            minCol = col;
+          }
+        }
+        let idx = state.deck.findIndex((c) => c.color === minCol && c.is_number);
+        if (idx === -1) idx = state.deck.findIndex((c) => c.is_number);
+        if (idx === -1) idx = state.deck.length - 1;
+        state.hands[p].push(state.deck.splice(idx, 1)[0]);
+      }
+      state.rng.shuffle(state.hands[p]);
+    }
+
+    // Volver a barajar el mazo restante
+    state.rng.shuffle(state.deck);
+  }
+
   _reshuffle(state, ev) {
     if (state.discard.length <= 1) return false;
     const top = state.discard.pop();
     state.deck = state.discard;
     state.discard = [top];
-    state.rng.shuffle(state.deck);
+    if (state.rng && typeof state.rng.shuffle === 'function') {
+      state.rng.shuffle(state.deck);
+      state.rng.shuffle(state.deck);
+    } else {
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = state.deck.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const t = state.deck[i]; state.deck[i] = state.deck[j]; state.deck[j] = t;
+        }
+      }
+    }
     ev.push({ type: 'deck_reshuffled', count: state.deck.length });
     return true;
   }

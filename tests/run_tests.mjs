@@ -45,7 +45,7 @@ const W = (t) => ({ color: CardColor.WILD, type: t, value: -1 });
 const R = CardColor.RED, B = CardColor.BLUE, G = CardColor.GREEN, Y = CardColor.YELLOW;
 
 // === HITO 1 ================================================================
-test('mazo clasico tiene 120 cartas', () => eq(build_deck(DeckType.CLASSIC).length, 120));
+test('mazo clasico tiene 122 cartas', () => eq(build_deck(DeckType.CLASSIC).length, 122));
 test('mazo no mercy tiene 160 cartas', () => eq(build_deck(DeckType.NO_MERCY).length, 160));
 test('clasico: composicion por color', () => {
   const d = build_deck(DeckType.CLASSIC);
@@ -58,19 +58,20 @@ test('clasico: composicion por color', () => {
     eq(cs.filter((c) => c.type === CardType.DISCARD_ALL).length, 3);
   }
   eq(d.filter((c) => c.type === CardType.WILD).length, 4);
-  eq(d.filter((c) => c.type === CardType.WILD_DRAW_FOUR).length, 4);
+  eq(d.filter((c) => c.type === CardType.WILD_DRAW_FOUR).length, 6);
 });
 test('no mercy: composicion por color', () => {
   const d = build_deck(DeckType.NO_MERCY);
   for (const col of [R, B, G, Y]) {
     const cs = d.filter((c) => c.color === col);
-    eq(cs.length, 34, `color ${col}`);
+    eq(cs.length, 35, `color ${col}`);
     for (let v = 0; v <= 9; v++) eq(cs.filter((c) => c.is_number && c.value === v).length, 2);
-    for (const t of [CardType.SKIP, CardType.REVERSE, CardType.DRAW_TWO, CardType.DISCARD_ALL]) eq(cs.filter((c) => c.type === t).length, 3);
+    for (const t of [CardType.SKIP, CardType.REVERSE, CardType.DRAW_TWO]) eq(cs.filter((c) => c.type === t).length, 3);
+    eq(cs.filter((c) => c.type === CardType.DISCARD_ALL).length, 4);
     eq(cs.filter((c) => c.type === CardType.SKIP_EVERYONE).length, 2);
   }
-  eq(d.filter((c) => c.type === CardType.WILD_DRAW_SIX).length, 4);
-  eq(d.filter((c) => c.type === CardType.WILD_DRAW_TEN).length, 4);
+  eq(d.filter((c) => c.type === CardType.WILD_DRAW_SIX).length, 2);
+  eq(d.filter((c) => c.type === CardType.WILD_DRAW_TEN).length, 2);
   eq(d.filter((c) => c.type === CardType.WILD_REVERSE_DRAW_FOUR).length, 8);
   eq(d.filter((c) => c.type === CardType.WILD_COLOR_ROULETTE).length, 8);
 });
@@ -928,6 +929,56 @@ test('parejas: BotAI no intenta intercambiar mano con su compañero ni frena por
   const target = bot.choose_swap_target(eng, st, 0);
   ok(target !== 2, 'el bot no roba la mano de 1 carta de su propio compañero');
   eq(target, 3, 'elige al rival con menos cartas (asiento 3)');
+});
+
+test('reparto dinamico y divertido: jugadores reciben cartas especiales y variedad de colores', () => {
+  for (const r of [RuleSettings.classic(), RuleSettings.no_mercy()]) {
+    const st = new GameState(4, 777);
+    const eng = new RulesEngine(r);
+    eng.start_round(st);
+    for (let p = 0; p < 4; p++) {
+      const hand = st.hands[p];
+      eq(hand.length, 7, `mano jugador ${p} tiene 7 cartas`);
+      const hasActionOrWild = hand.some((c) => c.is_action || c.is_wild);
+      ok(hasActionOrWild, `jugador ${p} tiene al menos una carta especial o comodin`);
+      const distinctColors = new Set(hand.map((c) => c.color));
+      ok(distinctColors.size >= 2, `jugador ${p} tiene variedad de colores (al menos 2)`);
+    }
+  }
+});
+
+test('regla turn_time: admite modo normal sin limite (0), 5s, 7s, 10s y personalizado en minutos', () => {
+  const c = RuleSettings.classic();
+  eq(c.turn_time, 0, 'modo normal por defecto sin limite de tiempo');
+  for (const t of [0, 5, 7, 10, 60, 120, 300]) {
+    const dict = { ...c.to_dict(), turn_time: t };
+    const parsed = RuleSettings.from_dict(dict);
+    eq(parsed.turn_time, t, `turn_time ${t} preservado`);
+  }
+  const s0 = new GameSession({ player_count: 2, rules: RuleSettings.from_dict({ turn_time: 0 }), seed: 12 });
+  s0.start_round();
+  eq(s0.timer, -1, 'sin temporizador en modo normal');
+  eq(s0.timer_total, 0);
+
+  const s7 = new GameSession({ player_count: 2, rules: RuleSettings.from_dict({ turn_time: 7 }), seed: 12 });
+  s7.start_round();
+  eq(s7.timer, 7, 'temporizador de 7 segundos activo');
+  eq(s7.timer_total, 7);
+
+  const sMin = new GameSession({ player_count: 2, rules: RuleSettings.from_dict({ turn_time: 120 }), seed: 12 });
+  sMin.start_round();
+  eq(sMin.timer, 120, 'temporizador de 2 minutos activo');
+  eq(sMin.timer_total, 120);
+});
+
+test('barajado al reciclar descarte no crea bucles ciclicos', () => {
+  const r = RuleSettings.classic();
+  const { st, eng } = setup(2, r, [[N(B, 3)], [N(G, 1)]], N(R, 5), { deck: [] });
+  st.discard = [N(R, 1), N(R, 2), N(R, 3), N(R, 4), N(B, 5), N(Y, 6)].map((c, i) => mkCard(c.color, c.type, c.value, `c${i}`));
+  const ev = eng.draw(st, 0);
+  ok(ev.some((e) => e.type === 'deck_reshuffled'));
+  eq(st.discard.length, 1);
+  ok(st.deck.length >= 4);
 });
 
 const stats = [];

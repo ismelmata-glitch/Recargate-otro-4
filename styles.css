@@ -108,6 +108,12 @@ html,body{margin:0;padding:0;height:100%;overflow:hidden;background:var(--bg);co
 .stepper button{width:40px;height:40px;border-radius:10px;border:1px solid rgba(255,255,255,.16);
   background:#1e294b;color:#fff;font-size:20px;font-weight:800;cursor:pointer}
 .stepper span{min-width:34px;text-align:center;font-weight:800}
+.rule-time-group{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.rule-time-group .seg{display:flex;gap:4px;flex-wrap:wrap}
+.rule-time-group .seg button{min-height:34px;padding:4px 9px;font-size:12.5px}
+.time-stepper{display:inline-flex;align-items:center;gap:6px}
+.time-stepper button{width:34px;height:34px;font-size:17px}
+.time-stepper span{min-width:54px;font-size:13px;text-align:center}
 .preset-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:12px 14px;border-radius:14px;border:1px solid rgba(232,193,105,.45);
   background:linear-gradient(180deg,rgba(247,198,22,.14),rgba(0,0,0,.15));box-shadow:0 4px 12px rgba(0,0,0,.2)}

@@ -65,8 +65,11 @@ export class GameSession {
     if (this.actor === seat && !this.finished) {
       if (v) { this.bot_delay = this.bot.think_delay(); this.timer = -1; }
       else {
-        const fallback = this.actor_kind === 'turn' ? TURN_SECONDS : CHOICE_SECONDS;
-        this.timer = this.timer_total > 0 ? this.timer_total : fallback;
+        let turnLimit = (this.rules && typeof this.rules.turn_time === 'number') ? this.rules.turn_time : 0;
+        if (this.auto_bot_on_timeout && turnLimit <= 0) turnLimit = TURN_SECONDS;
+        const fallback = this.actor_kind === 'turn' ? turnLimit : CHOICE_SECONDS;
+        this.timer = fallback > 0 ? fallback : -1;
+        this.timer_total = fallback;
         this.bot_delay = -1;
       }
     }
@@ -185,17 +188,26 @@ export class GameSession {
       return;
     }
 
+    let turnLimit = (this.rules && typeof this.rules.turn_time === 'number') ? this.rules.turn_time : 0;
+    if (this.auto_bot_on_timeout && turnLimit <= 0) turnLimit = TURN_SECONDS;
+
     let actor = -1, kind = '', limit = CHOICE_SECONDS;
     switch (st.phase) {
       case Phase.PLAYING:
-        actor = st.current; kind = 'turn'; limit = TURN_SECONDS; break;
+        actor = st.current; kind = 'turn'; limit = turnLimit; break;
       case Phase.CHOOSING_COLOR:
         actor = st.pending_roulette ? st.current : (st.resume ? st.resume.player : st.current);
-        kind = 'color'; break;
+        kind = 'color';
+        limit = turnLimit === 0 ? 0 : Math.min(CHOICE_SECONDS, Math.max(5, turnLimit));
+        break;
       case Phase.CHOOSING_SWAP_TARGET:
-        actor = st.resume ? st.resume.player : st.current; kind = 'swap'; break;
+        actor = st.resume ? st.resume.player : st.current; kind = 'swap';
+        limit = turnLimit === 0 ? 0 : Math.min(CHOICE_SECONDS, Math.max(5, turnLimit));
+        break;
       case Phase.CHALLENGING:
-        actor = st.challenge_data ? st.challenge_data.target : st.current; kind = 'challenge'; break;
+        actor = st.challenge_data ? st.challenge_data.target : st.current; kind = 'challenge';
+        limit = turnLimit === 0 ? 0 : Math.min(CHOICE_SECONDS, Math.max(5, turnLimit));
+        break;
       default:
         this.timer = -1; this.bot_delay = -1; return;
     }
@@ -203,8 +215,20 @@ export class GameSession {
     const changed = (actor !== this.actor || kind !== this.actor_kind);
     this.actor = actor; this.actor_kind = kind;
     if (changed || (this.timer < 0 && this.bot_delay < 0)) {
-      if (this.is_bot(actor)) { this.bot_delay = this.bot.think_delay(); this.timer = -1; this.timer_total = limit; }
-      else { this.timer = limit; this.timer_total = limit; this.bot_delay = -1; }
+      if (this.is_bot(actor)) {
+        this.bot_delay = this.bot.think_delay();
+        this.timer = -1;
+        this.timer_total = limit;
+      } else {
+        if (limit > 0) {
+          this.timer = limit;
+          this.timer_total = limit;
+        } else {
+          this.timer = -1;
+          this.timer_total = 0;
+        }
+        this.bot_delay = -1;
+      }
     }
 
     // Programa los bots alrededor de la ventana de UNO.

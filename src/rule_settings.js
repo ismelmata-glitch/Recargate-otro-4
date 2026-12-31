@@ -16,6 +16,7 @@ export const PRESET_CLASSIC = Object.freeze({
   challenge_wild4: true,
   uno_penalty_cards: 2,
   win_points: 0,
+  turn_time: 0,
 });
 
 export const PRESET_NO_MERCY = Object.freeze({
@@ -32,6 +33,7 @@ export const PRESET_NO_MERCY = Object.freeze({
   challenge_wild4: true,
   uno_penalty_cards: 2,
   win_points: 0,
+  turn_time: 0,
 });
 
 export const RULE_LABELS = Object.freeze({
@@ -48,6 +50,7 @@ export const RULE_LABELS = Object.freeze({
   challenge_wild4: 'Desafío +4',
   uno_penalty_cards: 'Penalización (UNO / Desafío)',
   win_points: 'Puntos para ganar',
+  turn_time: 'Tiempo por turno',
 });
 
 const BOOL_KEYS = ['stacking_enabled', 'mixed_stacking', 'seven_rule', 'zero_rule',
@@ -93,6 +96,7 @@ export class RuleSettings {
     if (Number.isInteger(d.mercy_limit) && d.mercy_limit >= 10 && d.mercy_limit <= 40) r.mercy_limit = d.mercy_limit;
     if (Number.isInteger(d.uno_penalty_cards) && d.uno_penalty_cards >= 0 && d.uno_penalty_cards <= 6) r.uno_penalty_cards = d.uno_penalty_cards;
     if (d.win_points === 0 || d.win_points === 250 || d.win_points === 500) r.win_points = d.win_points;
+    if (Number.isFinite(d.turn_time) && d.turn_time >= 0 && d.turn_time <= 600) r.turn_time = Math.round(d.turn_time);
     return r;
   }
 
