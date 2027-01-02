@@ -240,6 +240,51 @@ export function draw_highlight_overlay(g, style) {
       }
       break;
     }
+    case 'triforce_crest': {
+      g.save();
+      const drawTri = (cx, cy, s, colFill) => {
+        const th = s * 0.866;
+        g.save();
+        g.translate(cx, cy);
+        g.fillStyle = colFill;
+        g.strokeStyle = 'rgba(7, 11, 22, 0.88)';
+        g.lineWidth = 5;
+        g.lineJoin = 'round';
+        const tri = (x, y, sz) => {
+          const h = sz * 0.866;
+          g.beginPath();
+          g.moveTo(x, y - h * 0.66);
+          g.lineTo(x + sz * 0.5, y + h * 0.34);
+          g.lineTo(x - sz * 0.5, y + h * 0.34);
+          g.closePath();
+          g.stroke();
+          g.fill();
+        };
+        const half = s * 0.5;
+        tri(0, -th * 0.25, half);
+        tri(-half * 0.5, th * 0.25, half);
+        tri(half * 0.5, th * 0.25, half);
+        g.restore();
+      };
+      const drawCorners = (stroke, lw) => {
+        g.strokeStyle = stroke;
+        g.lineWidth = lw;
+        for (const [cx, cy, sx, sy] of [[-12, -12, 1, 1], [W + 12, -12, -1, 1], [-12, H + 12, 1, -1], [W + 12, H + 12, -1, -1]]) {
+          g.beginPath();
+          g.moveTo(cx, cy + sy * 74);
+          g.lineTo(cx + sx * 18, cy + sy * 18);
+          g.lineTo(cx + sx * 74, cy);
+          g.stroke();
+        }
+      };
+      drawCorners('rgba(7, 11, 22, 0.86)', 12);
+      drawCorners(acc, 6.5);
+      drawTri(256, -12, 34, col);
+      drawTri(W - 40, 38, 28, acc);
+      drawTri(40, H - 38, 28, acc);
+      g.restore();
+      break;
+    }
     case 'royal_crown':
     case 'gatsby_deco': {
       g.save();

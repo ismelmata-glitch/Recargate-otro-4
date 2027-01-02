@@ -17,6 +17,7 @@ import { RuleSettings } from '../src/rule_settings.js';
 import { Phase, can_team_mode, team_of, partner_of } from '../src/game_state.js';
 import { public_state, redact, restore } from '../src/public_view.js';
 import { DEFAULT_CARD_STYLE, get_card_style } from '../src/card_styles/index.js';
+import { DEFAULT_MUSIC_TRACK, get_music_track } from '../src/music_manager.js';
 import { shipped_files } from '../tools/files.mjs';
 
 // El puerto lo manda el alojamiento (Render, Fly, Railway…) por PORT; el
@@ -47,8 +48,10 @@ class Room {
     this.host = 0;
     this.rules = RuleSettings.classic();
     this.card_style = DEFAULT_CARD_STYLE;
+    this.music_track = DEFAULT_MUSIC_TRACK;
     this.teams = false;
     this.pair_humans = true;
+    this.seat_count = 0;
     this.wins = new Map();
     this._last_win_round = -1;
     this.session = null;
@@ -123,8 +126,10 @@ class Room {
       code: this.code, host: this.host, started: this.started,
       rules: this.rules.to_dict(),
       card_style: this.card_style,
+      music_track: this.music_track,
       teams: this.teams,
       pair_humans: this.pair_humans,
+      seat_count: this.seat_count,
       wins: this.wins_list(),
       seats: this.seats.map((s) => ({ name: s.name, is_bot: s.is_bot, connected: s.connected })),
     };
@@ -213,6 +218,7 @@ class Room {
       names: this.seats.map((x) => x.name),
       rules: this.rules.to_dict(),
       card_style: this.card_style,
+      music_track: this.music_track,
       wins: this.wins_list(),
       seat,
       ...this._partner_payload(seat),
@@ -381,6 +387,7 @@ function handle(peer, method, p) {
     case 'rpc_request_create_room': {
       const room = new Room(new_code());
       if (typeof p.card_style === 'string') room.card_style = get_card_style(p.card_style).id;
+      if (typeof p.music_track === 'string') room.music_track = get_music_track(p.music_track).id;
       rooms.set(room.code, room);
       room.seats.push({ token: crypto.randomUUID(), peer, name: String(p.name || 'Anfitrion').slice(0, 16), is_bot: false, connected: true });
       room.host = 0;
@@ -442,7 +449,7 @@ function handle(peer, method, p) {
       const room = rooms.get(String(p.code || '').toUpperCase());
       if (!room) return error(peer, 'no_room', 'Esa sala no existe.');
       const i = room.seats.findIndex((s) => s.token === p.token);
-      if (i < 0) return error(peer, 'no_seat', 'Token invalido.');
+      if (i < 0) return error(peer, 'invalid_token', 'Token invalido.');
       room.seats[i].peer = peer;
       room.seats[i].connected = true;
       room.seats[i].disconnect_at = 0;
@@ -491,6 +498,12 @@ function handle(peer, method, p) {
       room.sync_lobby();
       if (room.started) room.broadcast('rpc_sync_card_style', { card_style: room.card_style });
       return;
+    case 'rpc_request_set_music_track':
+      if (seat !== room.host) return;                     // solo quien creo la sala elige la musica
+      room.music_track = get_music_track(p.music_track).id;
+      room.sync_lobby();
+      if (room.started) room.broadcast('rpc_sync_music_track', { music_track: room.music_track });
+      return;
     case 'rpc_request_set_teams':
       if (seat !== room.host || room.started) return;
       room.teams = !!p.teams;
@@ -499,6 +512,11 @@ function handle(peer, method, p) {
     case 'rpc_request_set_pair_humans':
       if (seat !== room.host || room.started) return;
       room.pair_humans = !!p.pair_humans;
+      room.sync_lobby();
+      return;
+    case 'rpc_request_set_seat_count':
+      if (seat !== room.host || room.started) return;
+      room.seat_count = Math.max(2, Math.min(MAX_SEATS, p.seat_count | 0));
       room.sync_lobby();
       return;
     case 'rpc_request_swap_seats': {
@@ -529,6 +547,7 @@ function handle(peer, method, p) {
       if (room.teams) {
         n = (n === 6 || humans.length > 4) ? 6 : 4;
       }
+      room.seat_count = n;
       const bot_names = ['Nina', 'Teo', 'Lia', 'Max', 'Sol'];
       const hostObj = room.seats[room.host];
       let arranged;
@@ -628,12 +647,6 @@ function handle(peer, method, p) {
     }
     case 'rpc_request_draw': {
       const ev = room.session?.draw(seat) || [];
-      if (ev.length) room.push_events(ev);
-      else room.send_full_state(seat);
-      return;
-    }
-    case 'rpc_request_pass': {
-      const ev = room.session?.pass_turn(seat) || [];
       if (ev.length) room.push_events(ev);
       else room.send_full_state(seat);
       return;

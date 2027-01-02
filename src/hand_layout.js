@@ -20,10 +20,12 @@ export function hand_z_step(total) {
   return Math.max(HAND_Z_MIN_STEP, Math.min(HAND_Z_STEP, HAND_Z_SPAN_MAX / (n - 1)));
 }
 
-export function hand_card_slot(index, total) {
+export function hand_card_slot(index, total, opts = null) {
   const n = Math.max(1, total | 0);
   const half = (n - 1) / 2;
-  const paso = Math.min(FAN_PASO, FAN_MAX / Math.max(1, n - 1));
+  const fanPaso = opts?.fanPaso ?? FAN_PASO;
+  const fanMax = opts?.fanMax ?? FAN_MAX;
+  const paso = Math.min(fanPaso, fanMax / Math.max(1, n - 1));
   const z_step = hand_z_step(n);
   const norm = n <= 1 ? 0 : (index - half) / half;
   const ang = (index - half) * paso;

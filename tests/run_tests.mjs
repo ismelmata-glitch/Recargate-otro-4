@@ -426,8 +426,7 @@ test('robar: sin draw_until_match se roba 1 aunque haya jugadas', () => {
   const { st, eng } = setup(2, r, [[N(R, 3)], [N(G, 1)]], N(R, 5), { deck: [N(R, 2)] });
   eng.draw(st, 0);
   eq(st.hands[0].length, 2, 'roba 1 aunque el rojo 3 fuera jugable');
-  ok(st.has_drawn);
-  eq(st.current, 0, 'sigue siendo su turno porque la robada es valida');
+  eq(st.current, 1, 'al robar pasa el turno automaticamente sin boton de pasar');
 });
 test('robar: la carta robada no valida pasa el turno automaticamente', () => {
   const r = RuleSettings.classic();
@@ -435,21 +434,21 @@ test('robar: la carta robada no valida pasa el turno automaticamente', () => {
   eng.draw(st, 0);
   eq(st.current, 1, 'pasa automaticamente');
 });
-test('robar: la carta robada valida solo permite jugar esa o pasar', () => {
+test('robar: sin force_play_drawn la carta robada valida tambien pasa el turno', () => {
   const r = RuleSettings.classic();
   const { st, eng } = setup(2, r, [[N(B, 3), N(B, 4)], [N(G, 1)]], N(R, 5), { deck: [N(R, 8)] });
   eng.draw(st, 0);
-  eq(st.drawn_card_id, st.hands[0][2].id);
-  ok(!eng.can_play(st, 0, st.hands[0][0].id), 'no puede jugar otra');
-  ok(eng.can_play(st, 0, st.drawn_card_id));
-  ok(eng.can_pass(st, 0), 'puede pasar');
+  eq(st.hands[0].length, 3);
+  eq(st.current, 1, 'pasa automaticamente tras robar');
+  eq(typeof eng.pass_turn, 'undefined', 'no debe existir pass_turn');
+  eq(typeof eng.can_pass, 'undefined', 'no debe existir can_pass');
 });
 test('draw_until_match: solo roba sin jugada y para en la primera valida', () => {
   const r = RuleSettings.no_mercy(); r.force_play_drawn = false;
   const { st, eng } = setup(2, r, [[N(B, 3)], [N(G, 1)]], N(R, 5), { deck: [N(G, 7), N(R, 2), N(Y, 8), N(G, 9)] });
   eq(eng.draw(st, 0).length > 0, true);
   eq(st.hands[0].length, 4, 'roba G9, Y8 y para en R2');
-  eq(st.drawn_card_id, st.hands[0][3].id);
+  eq(st.current, 1, 'pasa automaticamente al terminar de robar');
 });
 test('draw_until_match: con jugada valida no se puede robar', () => {
   const r = RuleSettings.no_mercy();
@@ -584,7 +583,6 @@ test('intencion invalida devuelve lista vacia y no cambia nada', () => {
   const snap = JSON.stringify(st.to_public_dict(0));
   eq(eng.play_card(st, 0, st.hands[0][0].id).length, 0, 'carta no valida');
   eq(eng.play_card(st, 1, st.hands[1][0].id).length, 0, 'no es su turno');
-  eq(eng.pass_turn(st, 0).length, 0, 'no ha robado');
   eq(eng.choose_color(st, 0, R).length, 0, 'fase incorrecta');
   eq(eng.resolve_challenge(st, 0, true).length, 0, 'fase incorrecta');
   eq(eng.choose_swap_target(st, 0, 1).length, 0, 'fase incorrecta');
@@ -645,7 +643,6 @@ function simulate(rules, seed, max_turns = 5000) {
         const p = st.current;
         const d = bot.decide_turn(eng, st, p);
         if (d.action === 'play') ev = eng.play_card(st, p, d.card_id);
-        else if (d.action === 'pass') ev = eng.pass_turn(st, p);
         else ev = eng.draw(st, p);
         if (ev.length === 0) ev = eng.on_turn_timeout(st);
         break;
@@ -743,7 +740,6 @@ test('AFK bloquea acciones humanas mientras el bot controla el asiento y evita d
   eq(s.play_card(actor, card.id).length, 0, 'play_card bloqueado en AFK');
   eq(s.play_card(actor, skip.id).length, 0, 'play_card de salto bloqueado en AFK');
   eq(s.draw(actor).length, 0, 'draw bloqueado en AFK');
-  eq(s.pass_turn(actor).length, 0, 'pass_turn bloqueado en AFK');
   eq(s.choose_color(actor, CardColor.BLUE).length, 0, 'choose_color bloqueado en AFK');
   eq(s.resolve_challenge(actor, false).length, 0, 'resolve_challenge bloqueado en AFK');
   eq(s.call_uno(actor).length, 0, 'call_uno bloqueado en AFK');

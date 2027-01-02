@@ -20,6 +20,7 @@ import { open_room, new_room_code, parse_room_code, invite_url } from './net_roo
 import { make_keys, seal, unseal, can_seal } from './secret_hand.js';
 import { hidden_card, public_state, redact, restore, MirrorSession } from './public_view.js';
 import { DEFAULT_CARD_STYLE, get_card_style } from './card_styles/index.js';
+import { DEFAULT_MUSIC_TRACK, get_music_track } from './music_manager.js';
 
 // Se reexportan para que quien ya los pedia aqui los siga encontrando.
 export { redact, restore, MirrorSession } from './public_view.js';
@@ -56,8 +57,10 @@ export class NetworkManager {
     this.started = false;
     this.rules = RuleSettings.classic();
     this.card_style = DEFAULT_CARD_STYLE;
+    this.music_track = DEFAULT_MUSIC_TRACK;
     this.teams = false;
     this.pair_humans = true;
+    this.seat_count = 0;
     this.wins = new Map();               // key -> { key, label, wins }
     this._wins_cache = [];
     this._last_win_round = -1;
@@ -80,9 +83,10 @@ export class NetworkManager {
   }
 
   // --------------------------------------------------------------- apertura
-  async create(name, rules, card_style = DEFAULT_CARD_STYLE) {
+  async create(name, rules, card_style = DEFAULT_CARD_STYLE, music_track = DEFAULT_MUSIC_TRACK) {
     this.rules = rules.clone();
     this.card_style = get_card_style(card_style).id;
+    this.music_track = get_music_track(music_track).id;
     return this._open(new_room_code(), name, true);
   }
 
@@ -343,8 +347,10 @@ export class NetworkManager {
       to_lobby: !!to_lobby,
       rules: this.rules.to_dict(),
       card_style: this.card_style,
+      music_track: this.music_track,
       teams: this.teams,
       pair_humans: this.pair_humans,
+      seat_count: this.seat_count,
       wins: this._wins_list(),
       seats: this.seats.map((s) => ({ id: s.id, name: s.name, bot: s.bot, permanent_bot: !!s.permanent_bot, connected: s.connected })),
     });
@@ -369,6 +375,7 @@ export class NetworkManager {
     this.me_seat = this.seats.findIndex((s) => s.id === this.transport.id);
     if (typeof d.teams === 'boolean') this.teams = d.teams;
     if (typeof d.pair_humans === 'boolean') this.pair_humans = d.pair_humans;
+    if (typeof d.seat_count === 'number') this.seat_count = d.seat_count | 0;
     if (Array.isArray(d.wins)) this._wins_cache = d.wins;
     if (d.rules) { try { this.rules = RuleSettings.from_dict(d.rules); this.engine = new RulesEngine(this.rules); } catch (e) { /* reglas raras */ } }
     if (typeof d.card_style === 'string') {
@@ -376,6 +383,13 @@ export class NetworkManager {
       if (next !== this.card_style) {
         this.card_style = next;
         this.cb.on_card_style?.(next);
+      }
+    }
+    if (typeof d.music_track === 'string') {
+      const next = get_music_track(d.music_track).id;
+      if (next !== this.music_track) {
+        this.music_track = next;
+        this.cb.on_music_track?.(next);
       }
     }
     const was = this.started;
@@ -408,8 +422,11 @@ export class NetworkManager {
       started: this.started,
       sealed: can_seal() && !!this.keys,
       card_style: this.card_style,
+      music_track: this.music_track,
+      rules: this.rules,
       teams: this.teams,
       pair_humans: this.pair_humans,
+      seat_count: this.seat_count,
       wins: this._wins_list(),
       players: this.seats.map((s, i) => ({
         seat: i, name: s.name, bot: s.bot, connected: s.connected,
@@ -431,6 +448,12 @@ export class NetworkManager {
     this._push_lobby();
   }
 
+  set_music_track(id) {
+    if (!this.is_host) return;
+    this.music_track = get_music_track(id).id;
+    this._push_lobby();
+  }
+
   set_teams(v) {
     if (!this.is_host || this.started) return;
     this.teams = !!v;
@@ -440,6 +463,12 @@ export class NetworkManager {
   set_pair_humans(v) {
     if (!this.is_host || this.started) return;
     this.pair_humans = !!v;
+    this._push_lobby();
+  }
+
+  set_seat_count(v) {
+    if (!this.is_host || this.started) return;
+    this.seat_count = Math.max(2, Math.min(MAX_SEATS, v | 0));
     this._push_lobby();
   }
 
@@ -463,6 +492,7 @@ export class NetworkManager {
     if (this.teams) {
       n = (n === 6 || humans.length > 4) ? 6 : 4;
     }
+    this.seat_count = n;
     const bot_names = ['Nina', 'Teo', 'Lia', 'Max', 'Sol'];
     let arranged;
     if (this.teams && this.pair_humans && humans.length === 2) {
@@ -504,6 +534,7 @@ export class NetworkManager {
       names: this.names,
       rules: this.rules,
       card_style: this.card_style,
+      music_track: this.music_track,
       teams: activeTeams,
       session: this.session,
     });
@@ -540,6 +571,7 @@ export class NetworkManager {
       names: this.names,
       rules: this.rules,
       card_style: this.card_style,
+      music_track: this.music_track,
       teams: this.mirror.state.teams,
       session: this.mirror,
     });
@@ -618,6 +650,7 @@ export class NetworkManager {
     const names = this.names.slice();
     const rules = this.rules.to_dict();
     const card_style = this.card_style;
+    const music_track = this.music_track;
     const handSnaps = this._snapshot_hands();
     const run = async () => {
       if (this._closed || !this.transport) return;
@@ -630,6 +663,7 @@ export class NetworkManager {
         names,
         rules,
         card_style,
+        music_track,
       });
     };
     this._tx_chain = this._tx_chain.then(run, run);
@@ -705,6 +739,13 @@ export class NetworkManager {
           this.cb.on_card_style?.(next);
         }
       }
+      if (typeof d.music_track === 'string') {
+        const next = get_music_track(d.music_track).id;
+        if (next !== this.music_track) {
+          this.music_track = next;
+          this.cb.on_music_track?.(next);
+        }
+      }
       this.seq = incomingSeq;
       this._resync_pending = false;
       await this._apply_hands(d.hands);
@@ -776,7 +817,6 @@ export class NetworkManager {
       case 'play':      ev = s.play_card(seat, String(d.card_id || '')); break;
       case 'jump_in':   ev = s.jump_in(seat, String(d.card_id || '')); break;
       case 'draw':      ev = s.draw(seat); break;
-      case 'pass':      ev = s.pass_turn(seat); break;
       case 'color':     ev = s.choose_color(seat, Number(d.color)); break;
       case 'swap':      ev = s.choose_swap_target(seat, Number(d.target)); break;
       case 'challenge': ev = s.resolve_challenge(seat, !!d.value); break;

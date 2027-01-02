@@ -26,7 +26,6 @@ export class Hud {
     this._last_banner = null;
     this._last_banner_turn = false;
     this._last_uno = null;
-    this._last_pass = null;
     this._last_afk = null;
     this._last_deck_hint = null;
     this.toast_el = $('toast');
@@ -38,11 +37,9 @@ export class Hud {
     this.deck_hint = $('deck-hint');
     this.drop_hint = $('drop-hint');
     this.uno_btn = $('btn-uno');
-    this.pass_btn = $('btn-pass');
     this.flash_el = $('world-flash');
 
     this.uno_btn.addEventListener('click', () => this.cb.on_uno?.());
-    this.pass_btn.addEventListener('click', () => this.cb.on_pass?.());
     const resumeBtn = $('btn-resume-play');
     if (resumeBtn) resumeBtn.addEventListener('click', () => this.cb.on_resume_play?.());
     for (const seg of document.querySelectorAll('.wheel-seg')) {
@@ -286,13 +283,6 @@ export class Hud {
     this._last_uno = mode;
     this.uno_btn.classList.toggle('hot', mode === 'hot');
     this.uno_btn.classList.toggle('catch', mode === 'catch');
-  }
-
-  set_pass(v) {
-    const on = !!v;
-    if (on === this._last_pass) return;
-    this._last_pass = on;
-    this.pass_btn.classList.toggle('hidden', !on);
   }
 
   set_afk_bar(show) {

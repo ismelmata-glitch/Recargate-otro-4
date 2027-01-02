@@ -154,6 +154,20 @@ await test('solo quien crea la sala elige el estilo de cartas y se sincroniza', 
   eq(clients[0].card_style, 'neon', 'invitado mantiene el estilo del anfitrion');
 });
 
+await test('solo quien crea la sala elige la musica y se sincroniza', async () => {
+  const { host, clients } = await room(1);
+  eq(host.music_track, 'zelda_overworld', 'musica predeterminada en anfitrion');
+  eq(clients[0].music_track, 'zelda_overworld', 'musica predeterminada en invitado');
+  host.set_music_track('bosque_hada');
+  await tick(20);
+  eq(host.music_track, 'bosque_hada', 'musica en anfitrion');
+  eq(clients[0].music_track, 'bosque_hada', 'musica recibida por el invitado');
+  clients[0].set_music_track('taberna_real');
+  await tick(20);
+  eq(host.music_track, 'bosque_hada', 'un invitado no puede cambiar la musica');
+  eq(clients[0].music_track, 'bosque_hada', 'invitado mantiene la musica del anfitrion');
+});
+
 await test('la sala llena rechaza a quien sobra', async () => {
   const hub = new Hub();
   let next = 0;
@@ -408,6 +422,9 @@ await test('parejas en red: 2 humanos frente a frente, cartas visibles solo para
   host.return_to_lobby();
   await tick(20);
   eq(clients[0].lobby_info().wins[0].wins, 1, 'el contador sobrevive al volver a la sala');
+  eq(host.lobby_info().seat_count, 4, 'la cantidad de asientos sobrevive al volver a la sala');
+  eq(clients[0].lobby_info().seat_count, 4, 'los invitados reciben seat_count conservado');
+  ok(host.lobby_info().teams, 'el modo parejas sobrevive al volver a la sala');
 
   // Partida 2 y reconexion por codigo y nombre con partida en curso.
   host.start(4);

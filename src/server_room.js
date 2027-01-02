@@ -24,6 +24,7 @@ import { RuleSettings } from './rule_settings.js';
 import { MirrorSession } from './public_view.js';
 import { Phase, can_team_mode } from './game_state.js';
 import { DEFAULT_CARD_STYLE, get_card_style } from './card_styles/index.js';
+import { DEFAULT_MUSIC_TRACK, get_music_track } from './music_manager.js';
 
 const RECONNECT_MS = 60000;
 
@@ -91,8 +92,10 @@ export class ServerRoom {
     this.seats = [];
     this.rules = RuleSettings.classic();
     this.card_style = DEFAULT_CARD_STYLE;
+    this.music_track = DEFAULT_MUSIC_TRACK;
     this.teams = false;
     this.pair_humans = true;
+    this.seat_count = 0;
     this.wins = [];
     this.started = false;
     this.mirror = null;
@@ -101,6 +104,8 @@ export class ServerRoom {
     this.closing = false;
     this.retry = null;
     this._resync_pending = false;
+    this._reconnecting = false;
+    this._last_intent = null;
   }
 
   /** El servidor manda: aqui nunca se resuelve una jugada. */
@@ -203,6 +208,7 @@ export class ServerRoom {
         return;
       }
       if (await this._open(this.url)) {
+        this._reconnecting = true;
         this._send('rpc_request_reconnect', { code: this.code, token: this.token });
       } else {
         this.retry = setTimeout(probar, 3000);
@@ -212,12 +218,13 @@ export class ServerRoom {
   }
 
   // ------------------------------------------------------------- vestibulo
-  async create(name, rules, card_style = DEFAULT_CARD_STYLE) {
+  async create(name, rules, card_style = DEFAULT_CARD_STYLE, music_track = DEFAULT_MUSIC_TRACK) {
     this.name = name;
     if (!await this._open(this.url_pedida)) return false;
     if (rules) this.rules = rules.clone();
     this.card_style = get_card_style(card_style).id;
-    this._send('rpc_request_create_room', { name, card_style: this.card_style });
+    this.music_track = get_music_track(music_track).id;
+    this._send('rpc_request_create_room', { name, card_style: this.card_style, music_track: this.music_track });
     return true;
   }
 
@@ -244,6 +251,12 @@ export class ServerRoom {
     this._send('rpc_request_set_card_style', { card_style: this.card_style });
   }
 
+  set_music_track(id) {
+    if (!this.is_leader) return;
+    this.music_track = get_music_track(id).id;
+    this._send('rpc_request_set_music_track', { music_track: this.music_track });
+  }
+
   set_teams(v) {
     if (!this.is_leader || this.started) return;
     this.teams = !!v;
@@ -256,6 +269,13 @@ export class ServerRoom {
     this._send('rpc_request_set_pair_humans', { pair_humans: this.pair_humans });
   }
 
+  set_seat_count(v) {
+    if (!this.is_leader || this.started) return;
+    const n = Math.max(2, Math.min(6, v | 0));
+    this.seat_count = n;
+    this._send('rpc_request_set_seat_count', { seat_count: n });
+  }
+
   swap_seats(a, b) {
     if (!this.is_leader || this.started) return;
     this._send('rpc_request_swap_seats', { a, b });
@@ -263,6 +283,9 @@ export class ServerRoom {
 
   start(player_count) {
     if (!this.is_leader || this.started) return null;
+    if (Number.isFinite(player_count) && player_count >= 2) {
+      this.seat_count = Math.max(2, Math.min(6, player_count | 0));
+    }
     this._send('rpc_request_start', { player_count });
     return null;
   }
@@ -283,8 +306,11 @@ export class ServerRoom {
       sealed: true,                 // cada jugador tiene su propio cable
       servidor: this.url,
       card_style: this.card_style,
+      music_track: this.music_track,
+      rules: this.rules,
       teams: this.teams,
       pair_humans: this.pair_humans,
+      seat_count: this.seat_count,
       wins: this.wins,
       players: this.seats.map((s, i) => ({
         seat: i, name: s.name, bot: s.is_bot, connected: s.connected, you: i === this.me_seat,
@@ -293,22 +319,26 @@ export class ServerRoom {
   }
 
   send_intent(kind, data = {}) {
+    let method = null, payload = {};
     switch (kind) {
-      case 'play':       return this._send('rpc_request_play_card', { card_id: data.card_id });
-      case 'jump_in':    return this._send('rpc_request_jump_in', { card_id: data.card_id });
-      case 'draw':       return this._send('rpc_request_draw');
-      case 'pass':       return this._send('rpc_request_pass');
-      case 'color':      return this._send('rpc_request_choose_color', { color: data.color });
-      case 'swap':       return this._send('rpc_request_swap_target', { target: data.target });
-      case 'challenge':  return this._send('rpc_request_challenge', { challenge: data.value });
-      case 'call_uno':   return this._send('rpc_request_call_uno');
-      case 'catch_uno':  return this._send('rpc_request_catch_uno', { target: data.target });
-      case 'next_round': return this._send('rpc_request_next_round');
-      case 'return_lobby': return this._send('rpc_request_return_lobby');
-      case 'resume_play':  return this._send('rpc_request_resume_play');
-      case 'resync':     return this._send('rpc_request_full_state');
+      case 'play':         method = 'rpc_request_play_card'; payload = { card_id: data.card_id }; break;
+      case 'jump_in':      method = 'rpc_request_jump_in'; payload = { card_id: data.card_id }; break;
+      case 'draw':         method = 'rpc_request_draw'; break;
+      case 'color':        method = 'rpc_request_choose_color'; payload = { color: data.color }; break;
+      case 'swap':         method = 'rpc_request_swap_target'; payload = { target: data.target }; break;
+      case 'challenge':    method = 'rpc_request_challenge'; payload = { challenge: data.value }; break;
+      case 'call_uno':     method = 'rpc_request_call_uno'; break;
+      case 'catch_uno':    method = 'rpc_request_catch_uno'; payload = { target: data.target }; break;
+      case 'next_round':   method = 'rpc_request_next_round'; break;
+      case 'return_lobby': method = 'rpc_request_return_lobby'; break;
+      case 'resume_play':  method = 'rpc_request_resume_play'; break;
+      case 'resync':       method = 'rpc_request_full_state'; break;
       default: return undefined;
     }
+    if (kind !== 'resync' && kind !== 'return_lobby') {
+      this._last_intent = { method, payload, at: Date.now() };
+    }
+    return this._send(method, payload);
   }
 
   /** Nunca se llama: solo el anfitrion publica, y aqui el anfitrion es el servidor. */
@@ -316,6 +346,8 @@ export class ServerRoom {
 
   close() {
     this.closing = true;
+    this._reconnecting = false;
+    this._last_intent = null;
     if (this.retry) clearTimeout(this.retry);
     clear_rejoin_token(this.code);
     this._send('rpc_request_leave');
@@ -330,12 +362,47 @@ export class ServerRoom {
       case 'rpc_sync_lobby':        return this._lobby(p);
       case 'rpc_return_lobby':      return this._return_lobby(p);
       case 'rpc_sync_card_style':   return this._card_style(p);
+      case 'rpc_sync_music_track':  return this._music_track(p);
       case 'rpc_sync_events':       return this._events(p);
       case 'rpc_sync_full_state':   return this._full(p);
       case 'rpc_sync_private_hand': return this._hand(p);
-      case 'rpc_sync_error':        return this.cb.on_error(String(p.message || 'Error del servidor.'));
+      case 'rpc_sync_error':        return this._error(p);
       default: return undefined;
     }
+  }
+
+  _room_lost(msg) {
+    if (this.closing) return;
+    this.closing = true;
+    this._reconnecting = false;
+    this._last_intent = null;
+    if (this.retry) { clearTimeout(this.retry); this.retry = null; }
+    clear_rejoin_token(this.code);
+    this.token = '';
+    if (this.ws) {
+      const ws = this.ws;
+      this.ws = null;
+      try { ws.close(); } catch (e) {}
+    }
+    if (this.cb.on_room_lost) this.cb.on_room_lost(msg);
+    else this.cb.on_error(msg);
+  }
+
+  _error(p) {
+    const code = String(p.code || '');
+    const msg = String(p.message || 'Error del servidor.');
+    if (code === 'no_seat' && this.code && this.token && !this._reconnecting) {
+      this._reconnecting = true;
+      this._avisar('Reconectando con la sala…');
+      this._send('rpc_request_reconnect', { code: this.code, token: this.token });
+      return;
+    }
+    if ((code === 'no_seat' && this._reconnecting) || code === 'invalid_token'
+      || (code === 'no_room' && this.token)) {
+      this._room_lost('Se perdió la sesión de la sala (pudo cerrarse o reiniciarse). Vuelve a entrar o crea otra.');
+      return;
+    }
+    this.cb.on_error(msg);
   }
 
   _card_style(p) {
@@ -347,7 +414,18 @@ export class ServerRoom {
     }
   }
 
+  _music_track(p) {
+    if (typeof p.music_track !== 'string') return;
+    const next = get_music_track(p.music_track).id;
+    if (next !== this.music_track) {
+      this.music_track = next;
+      this.cb.on_music_track?.(next);
+    }
+  }
+
   _token(p) {
+    const wasReconnecting = this._reconnecting;
+    this._reconnecting = false;
     this.code = String(p.code || this.code);
     this.me_seat = p.seat | 0;
     this.token = String(p.token || '');
@@ -358,6 +436,11 @@ export class ServerRoom {
     // llegan mas listas y se arregla solo, pero quien abre la sala y espera
     // no veria nunca su propio codigo, que es justo lo que tiene que copiar.
     this.cb.on_lobby(this.lobby_info());
+    if (wasReconnecting && this._last_intent && (Date.now() - this._last_intent.at) < 5000) {
+      const pending = this._last_intent;
+      this._last_intent = null;
+      this._send(pending.method, pending.payload);
+    }
   }
 
   _lobby(p) {
@@ -365,6 +448,7 @@ export class ServerRoom {
     this.host_seat = p.host | 0;
     if (typeof p.teams === 'boolean') this.teams = p.teams;
     if (typeof p.pair_humans === 'boolean') this.pair_humans = p.pair_humans;
+    if (typeof p.seat_count === 'number') this.seat_count = p.seat_count | 0;
     if (Array.isArray(p.wins)) this.wins = p.wins;
     if (p.rules) this.rules = RuleSettings.from_dict(p.rules);
     if (typeof p.card_style === 'string') {
@@ -374,6 +458,7 @@ export class ServerRoom {
         this.cb.on_card_style?.(next);
       }
     }
+    this._music_track(p);
     const empezaba = this.started;
     this.started = !!p.started;
     // Sin asiento no hay espejo que montar: se sabria cuantas cartas tiene cada
@@ -387,6 +472,7 @@ export class ServerRoom {
     if (typeof p.host === 'number') this.host_seat = p.host | 0;
     if (typeof p.teams === 'boolean') this.teams = p.teams;
     if (typeof p.pair_humans === 'boolean') this.pair_humans = p.pair_humans;
+    if (typeof p.seat_count === 'number') this.seat_count = p.seat_count | 0;
     if (Array.isArray(p.wins)) this.wins = p.wins;
     if (p.rules) this.rules = RuleSettings.from_dict(p.rules);
     if (typeof p.card_style === 'string') {
@@ -396,6 +482,7 @@ export class ServerRoom {
         this.cb.on_card_style?.(next);
       }
     }
+    this._music_track(p);
     this.started = false;
     this.mirror = null;
     this.seq = 0;
@@ -418,6 +505,7 @@ export class ServerRoom {
       names: nombres,
       rules: this.rules,
       card_style: this.card_style,
+      music_track: this.music_track,
       teams: this.mirror.state.teams,
       session: this.mirror,
     });
@@ -466,6 +554,7 @@ export class ServerRoom {
         this.cb.on_card_style?.(next);
       }
     }
+    this._music_track(p);
     const over = p.state?.phase === Phase.ROUND_OVER || p.state?.phase === Phase.GAME_OVER;
     if (!this.mirror && Array.isArray(p.names)) {
       this.seats = p.names.map((name) => ({ name, is_bot: false, connected: true }));

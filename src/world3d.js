@@ -52,9 +52,15 @@ const DRAG_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.25);
 // Lo mas que puede ocupar en pantalla una carta de la mano y el abanico entero.
 // Sin este tope la mano tapaba media pantalla en un monitor ancho, porque esta
 // mucho mas cerca de la camara que la mesa.
-const MAX_ALTO_CARTA = 0.27;
-const MAX_ANCHO_MANO = 0.92;
-const MAX_ANCHO_CARTA = 0.25;
+const MAX_ALTO_CARTA = 0.315;
+const MAX_ANCHO_MANO = 0.94;
+const MAX_ANCHO_CARTA = 0.29;
+const MAX_ALTO_CARTA_NARROW = 0.30;
+const MAX_ANCHO_MANO_NARROW = 0.97;
+const MAX_ANCHO_CARTA_NARROW = 0.30;
+const HAND_Y_LANDSCAPE = 1.62;
+const HAND_Y_NARROW = 1.68;
+const HAND_FAN_NARROW = { fanPaso: 0.079, fanMax: 0.74 };
 // El abanico se calcula en hand_layout.js para mantener estable el realce.
 
 /** Orden de la mano en pantalla: por color y, dentro del color, por figura. */
@@ -444,7 +450,7 @@ export class World3D {
     this.cam_look = this.base_look.clone();
     this.parallax = new THREE.Vector2(0, 0);
     this.parallax_on = true;
-    this.parallax_strength = 1.0;
+    this.parallax_strength = 0.1;
     this.cam_dist = 1.35;
     this.parallax_idle = 0;
     this.parallax_hold = false;
@@ -904,7 +910,7 @@ export class World3D {
     this.fans = [null, ...Array.from({ length: 5 }, () => new THREE.Group())];
     for (let i = 1; i <= 5; i++) this.scene.add(this.fans[i]);
     this.hand = new THREE.Group();
-    this.hand.position.set(0, 1.82, 5.05);
+    this.hand.position.set(0, HAND_Y_LANDSCAPE, 5.05);
     this.hand.rotation.set(-0.36, 0, 0);
     this.scene.add(this.hand);
     this.raycaster = new THREE.Raycaster();
@@ -1092,7 +1098,7 @@ export class World3D {
     const nHand = this.hand_meshes.length;
     for (let i = 0; i < nHand; i++) {
       const m = this.hand_meshes[i];
-      const slot = hand_card_slot(i, nHand);
+      const slot = this._hand_slot(i, nHand);
       const showHl = !!(this.my_turn && m.userData.playable);
       const restY = slot.y + (showHl ? this.highlight_cfg.lift : 0);
       m.userData.base.set(slot.x, restY, slot.z);
@@ -1568,7 +1574,7 @@ export class World3D {
     this.hand_meshes = [];
     const vistas = new Set();
     cards.forEach((card, i) => {
-      const { x: bx, y: by, z: bz, rz: brz } = hand_card_slot(i, n);
+      const { x: bx, y: by, z: bz, rz: brz } = this._hand_slot(i, n);
       const orden = 200 + i * 3;
 
       let m = antes.get(card.id);
@@ -1681,11 +1687,19 @@ export class World3D {
     let iz_px = Infinity, de_px = -Infinity;
     for (let i = 0; i < n; i++) { const c = caja(i); iz_px = Math.min(iz_px, c.iz); de_px = Math.max(de_px, c.de); }
     const ancho_px = Math.max(1, de_px - iz_px);
-    const k_alto = (r.height * MAX_ALTO_CARTA) / Math.max(1, media.alto);
-    const k_ancho = (r.width * MAX_ANCHO_MANO) / ancho_px;
-    const k_carta = (r.width * MAX_ANCHO_CARTA) / Math.max(1, media.ancho);
+    const narrow = this.camera.aspect < 0.9;
+    const maxAlto = narrow ? MAX_ALTO_CARTA_NARROW : MAX_ALTO_CARTA;
+    const maxAnchoMano = narrow ? MAX_ANCHO_MANO_NARROW : MAX_ANCHO_MANO;
+    const maxAnchoCarta = narrow ? MAX_ANCHO_CARTA_NARROW : MAX_ANCHO_CARTA;
+    const k_alto = (r.height * maxAlto) / Math.max(1, media.alto);
+    const k_ancho = (r.width * maxAnchoMano) / ancho_px;
+    const k_carta = (r.width * maxAnchoCarta) / Math.max(1, media.ancho);
     const escala = Math.min(mul, k_alto, k_ancho, k_carta);
     this.hand.scale.setScalar(Number.isFinite(escala) && escala > 0 ? escala : 1);
+  }
+
+  _hand_slot(index, total) {
+    return hand_card_slot(index, total, this.camera.aspect < 0.9 ? HAND_FAN_NARROW : null);
   }
 
   set_ring(color, direction) {
@@ -2512,7 +2526,25 @@ export class World3D {
       this.camera.lookAt(this.cam_look);
       this.camera.updateMatrixWorld(true);
     }
-    this.hand.position.set(0, 1.82 * mul, 5.05 * mul);
+    if (prevNarrow !== undefined && prevNarrow !== narrow && this.hand_meshes.length) {
+      const nHand = this.hand_meshes.length;
+      const hlLift = (this.highlight_cfg || active_highlight()).lift;
+      for (let i = 0; i < nHand; i++) {
+        const m = this.hand_meshes[i];
+        const slot = this._hand_slot(i, nHand);
+        const showHl = !!(this.my_turn && m.userData.playable);
+        const restY = slot.y + (showHl ? hlLift : 0);
+        m.userData.base.set(slot.x, restY, slot.z);
+        m.userData.base_rz = slot.rz;
+        if (this.hovered !== m && (!this.dragging || this.dragging.mesh !== m)) {
+          this._kill(m);
+          m.position.set(slot.x, restY, slot.z);
+          m.rotation.set(0, 0, slot.rz);
+          m.scale.setScalar(1);
+        }
+      }
+    }
+    this.hand.position.set(0, (narrow ? HAND_Y_NARROW : HAND_Y_LANDSCAPE) * mul, 5.05 * mul);
     this.fit_hand();
   }
 

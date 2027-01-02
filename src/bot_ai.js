@@ -31,7 +31,6 @@ export class BotAI {
   decide_turn(engine, state, me) {
     const ids = engine.playable_ids(state, me);
     if (ids.length === 0) {
-      if (engine.can_pass(state, me)) return { action: 'pass' };
       return { action: 'draw' };
     }
     const cards = ids.map((id) => state.find_card(me, id));

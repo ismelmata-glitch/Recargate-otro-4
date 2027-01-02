@@ -437,7 +437,7 @@ export class RulesEngine {
     return ev;
   }
 
-  // ---------------------------------------------------------------- robar/pasar
+  // ---------------------------------------------------------------- robar
   draw(state, player) {
     const r = this.rules;
     if (state.phase !== Phase.PLAYING || player !== state.current || state.eliminated[player]) return [];
@@ -459,11 +459,10 @@ export class RulesEngine {
         if (this._matches(state, card)) { drawnPlayable = card; break; }
       }
       state.has_drawn = true;
-      if (drawnPlayable) {
+      if (drawnPlayable && r.force_play_drawn) {
         state.drawn_card_id = drawnPlayable.id;
         ev.push({ type: 'drawn_playable', player, card: drawnPlayable.to_dict() });
-        if (r.force_play_drawn) return this._resolveCard(state, player, drawnPlayable.id, ev);
-        return ev;
+        return this._resolveCard(state, player, drawnPlayable.id, ev);
       }
       this._advanceTurn(state, ev, 1);
       return this._resolveAffected(state, ev);
@@ -472,26 +471,13 @@ export class RulesEngine {
     const card = this._drawOne(state, player, ev);
     if (state.eliminated[player]) return this._afterElimination(state, player, ev);
     state.has_drawn = true;
-    if (card && this._matches(state, card)) {
+    if (card && this._matches(state, card) && r.force_play_drawn) {
       state.drawn_card_id = card.id;
       ev.push({ type: 'drawn_playable', player, card: card.to_dict() });
-      if (r.force_play_drawn) return this._resolveCard(state, player, card.id, ev);
-      return ev;
+      return this._resolveCard(state, player, card.id, ev);
     }
     this._advanceTurn(state, ev, 1);
     return this._resolveAffected(state, ev);
-  }
-
-  pass_turn(state, player) {
-    if (state.phase !== Phase.PLAYING || player !== state.current) return [];
-    if (!state.has_drawn) return [];
-    const ev = [];
-    this._advanceTurn(state, ev, 1);
-    return this._resolveAffected(state, ev);
-  }
-
-  can_pass(state, player) {
-    return state.phase === Phase.PLAYING && player === state.current && state.has_drawn && state.pending_draw === 0;
   }
 
   // ---------------------------------------------------------------- elecciones

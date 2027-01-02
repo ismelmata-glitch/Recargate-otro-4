@@ -10,6 +10,7 @@ import { World3D } from './world3d.js';
 import { TOUCH_SCRUB_TOL, is_touch_drag_up } from './hand_layout.js';
 import { Hud } from './hud.js';
 import { AudioManager } from './audio_manager.js';
+import { MusicManager, MUSIC_TRACKS, DEFAULT_MUSIC_TRACK, get_music_track } from './music_manager.js';
 import { NetworkManager, parse_room_code, invite_url, MAX_SEATS } from './network_manager.js';
 import { ServerRoom, server_url, server_invite_url } from './server_room.js';
 import * as pwa from './pwa.js';
@@ -30,6 +31,7 @@ class Game {
     const initStyle = get_card_style(estilo).id;
     this.world = new World3D($('webgl-container'), { scenario: initScenario, cardStyle: initStyle });
     this.audio = new AudioManager();
+    this.music = new MusicManager(this.audio);
     this.rules = RuleSettings.classic();
     this.session = null;
     this.queue = [];
@@ -41,6 +43,8 @@ class Game {
     this.scenario = DEFAULT_SCENARIO;
     this.local_card_style = DEFAULT_CARD_STYLE;
     this.card_style = DEFAULT_CARD_STYLE;
+    this.local_music_track = DEFAULT_MUSIC_TRACK;
+    this.music_track = DEFAULT_MUSIC_TRACK;
     this.seat_choice = 0;     // sillas elegidas por el anfitrion (0 = automatico)
     this.intent_lock_until = 0; // evita doble envio rapido en modo online
     this._fast_catchup = false;
@@ -55,7 +59,6 @@ class Game {
 
     this.hud = new Hud(this.world, {
       on_uno: () => this.press_uno(),
-      on_pass: () => this.order('pass', {}, () => this.session.pass_turn(this.me)),
       on_color: (c) => this.pick_color(c),
       on_challenge: (v) => this.order('challenge', { value: v }, () => this.session.resolve_challenge(this.me, v)),
       on_stack: () => this.stack_in_challenge(),
@@ -102,11 +105,51 @@ class Game {
       if (Number.isFinite(d)) savedCamDist = d;
     } catch (err) {}
     this.set_camera_distance(savedCamDist, false);
+    let savedParallax = 10;
+    try {
+      const raw = localStorage.getItem('uno3d_parallax_strength');
+      if (raw !== null) {
+        const p = parseInt(raw, 10);
+        if (Number.isFinite(p)) savedParallax = p;
+      }
+    } catch (err) {}
+    this.set_parallax_strength(savedParallax, false);
+    let savedVol = 75;
+    try {
+      const rv = localStorage.getItem('uno3d_volume');
+      if (rv !== null) {
+        const v = parseInt(rv, 10);
+        if (Number.isFinite(v)) savedVol = v;
+      }
+      if (localStorage.getItem('uno3d_sound_enabled') === '0') {
+        this.audio.set_enabled(false);
+        this.sync_sound_ui();
+      }
+    } catch (err) {}
+    this.set_volume(savedVol, false);
+    this.init_music_ui();
+    let savedTrack = DEFAULT_MUSIC_TRACK;
+    let savedMusicVol = 35;
+    try {
+      const mt = localStorage.getItem('uno3d_music_track');
+      if (mt) savedTrack = mt;
+      const mv = localStorage.getItem('uno3d_music_vol');
+      if (mv !== null) {
+        const v = parseInt(mv, 10);
+        if (Number.isFinite(v)) savedMusicVol = v;
+      }
+    } catch (err) {}
+    this.local_music_track = get_music_track(savedTrack).id;
+    this.music_track = this.local_music_track;
+    this.set_music_volume(savedMusicVol, false);
+    this.set_music_track(this.local_music_track, { from_remote: true, save: false });
     this.world_filter = 'all';
     this.card_style_filter = 'all';
     this.drop_visible = false;
     this.render_worlds();
     this.render_card_styles();
+    const initWorldMeta = get_scenario(this.scenario);
+    if ($('set-world-name')) $('set-world-name').textContent = `${initWorldMeta.name} ${initWorldMeta.icon}`;
     this.sync_card_style_ui();
     window.addEventListener('pointermove', (e) => this.on_pointer(e), { passive: true });
     // Fuera de la ventana la camara vuelve al centro: si no, se queda torcida.
@@ -120,7 +163,10 @@ class Game {
     $('set-parallax').checked = !quieto.matches;
     quieto.addEventListener?.('change', (ev) => this.world.set_parallax(!ev.matches));
     this.bind_canvas();
-    window.addEventListener('pointerdown', () => this.audio.unlock(), { once: false });
+    window.addEventListener('pointerdown', () => {
+      this.audio.unlock();
+      this.music.start();
+    }, { once: false });
     // Al cerrar la pestana se avisa: asi la silla pasa a un bot al momento y
     // no hay que esperar a que el canal note la ausencia.
     window.addEventListener('pagehide', () => { if (this.online) this.online.close(); });
@@ -200,7 +246,10 @@ class Game {
       this.audio.unlock();
       const on = !this.audio.enabled;
       this.audio.set_enabled(on);
-      $('btn-sound').textContent = `Sonido: ${on ? 'activado' : 'apagado'}`;
+      this.music.sync_gain();
+      try { localStorage.setItem('uno3d_sound_enabled', on ? '1' : '0'); } catch (e) {}
+      this.sync_sound_ui();
+      if (on) { this.music.start(); this.audio.click(); }
     });
     $('lobby-mode-claude').addEventListener('click', () => { this.audio.click(); this.net_mode('claude'); });
     $('lobby-mode-server').addEventListener('click', () => { this.audio.click(); this.net_mode('servidor'); });
@@ -210,7 +259,14 @@ class Game {
     $('lobby-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.room_join(); });
     $('lobby-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.room_create(); });
     $('lobby-copy').addEventListener('click', () => this.copy_invite());
-    $('lobby-rules').addEventListener('click', () => { this.rules_from = 'lobby'; this.show('rules'); });
+    $('lobby-rules').addEventListener('click', () => {
+      this.rules_from = 'lobby';
+      if (this.online?.rules) {
+        this.rules = this.online.rules.clone();
+        this.refresh_rules();
+      }
+      this.show('rules');
+    });
     $('lobby-cards')?.addEventListener('click', () => { this.audio.click(); this.open_card_styles(); });
     $('bots-cards')?.addEventListener('click', () => { this.audio.click(); this.open_card_styles(); });
     $('lobby-start').addEventListener('click', () => this.room_start());
@@ -229,7 +285,10 @@ class Game {
         if (b.disabled) return;
         this.seat_choice = parseInt(b.dataset.seats, 10);
         this.audio.click();
-        if (this.online) this.render_lobby(this.online.lobby_info());
+        if (this.online) {
+          if (this.online.is_leader) this.online.set_seat_count?.(this.seat_choice);
+          this.render_lobby(this.online.lobby_info());
+        }
       });
     }
     const params = new URLSearchParams(location.search);
@@ -427,6 +486,7 @@ class Game {
     this.queue.length = 0;
     this.draining = false;
     this.set_card_style(this.local_card_style, { from_remote: true, silent: true });
+    this.set_music_track(this.local_music_track, { from_remote: true, save: false });
     const count = this.bots + 1;
     const names = ['Tú'];
     const bot_names = ['Nina', 'Teo', 'Lia', 'Max', 'Sol'];
@@ -459,6 +519,7 @@ class Game {
       on_return_lobby: (info) => this.back_to_lobby(info),
       on_start: (info) => this.begin_online(info),
       on_card_style: (id) => this.set_card_style(id, { from_remote: true, silent: !this.session }),
+      on_music_track: (id) => this.set_music_track(id, { from_remote: true, save: false }),
       on_events: (ev) => {
         this.intent_lock_until = 0;
         if (this.session && !this.session.is_afk?.(this.me)) this._resuming_until = 0;
@@ -484,6 +545,7 @@ class Game {
       },
       // Un aviso que no es un fallo: «espera, que esto va». En gris, no en rojo.
       on_info: (t) => { this.lobby_say(t); if (this.session) this.hud.toast(t, 3000); },
+      on_room_lost: (t) => this.handle_room_lost(t),
     };
   }
 
@@ -539,8 +601,11 @@ class Game {
     this.lobby_say('Abriendo la sala…');
     const net = this.new_room();
     if (!net) return;
+    const defaultRules = RuleSettings.classic();
+    this.rules = defaultRules.clone();
+    this.refresh_rules();
     this.online = net;
-    if (!await net.create(name, this.rules, this.local_card_style)) { if (this.online === net) this.online = null; }
+    if (!await net.create(name, defaultRules, this.local_card_style, this.local_music_track)) { if (this.online === net) this.online = null; }
   }
 
   async room_join() {
@@ -632,6 +697,9 @@ class Game {
     const humans = info.players.length;
     const teamsOn = !!info.teams;
     const pairHumans = info.pair_humans !== false;
+    if (Number.isInteger(info.seat_count) && info.seat_count >= 2) {
+      this.seat_choice = info.seat_count;
+    }
     if (teamsOn) {
       this.seat_choice = (this.seat_choice === 6 || humans > 4) ? 6 : 4;
     } else if (this.seat_choice < humans) {
@@ -653,6 +721,11 @@ class Game {
       this.set_card_style(info.card_style, { from_remote: true, silent: true });
     } else {
       this.sync_card_style_ui();
+    }
+    if (info.music_track) {
+      this.set_music_track(info.music_track, { from_remote: true, save: false });
+    } else {
+      this.sync_music_ui();
     }
     const box = $('lobby-players');
     box.innerHTML = '';
@@ -735,6 +808,11 @@ class Game {
     } else {
       this.sync_card_style_ui();
     }
+    if (info.music_track) {
+      this.set_music_track(info.music_track, { from_remote: true, save: false });
+    } else {
+      this.sync_music_ui();
+    }
     this.world.set_seats(info.player_count, this.me);
     const players = this.online.lobby_info().players;
     const faces = info.names.map((_, i) => (players[i] && players[i].bot ? '🤖' : '🧑'));
@@ -761,7 +839,13 @@ class Game {
     this._drain_gen++;
     this.queue.length = 0;
     this.draining = false;
-    this.seat_choice = 0;
+    if (info.rules) {
+      this.rules = info.rules.clone();
+      this.refresh_rules();
+    }
+    if (Number.isInteger(info.seat_count) && info.seat_count >= 2) {
+      this.seat_choice = info.seat_count;
+    }
     this.intent_lock_until = 0;
     this.hud.show_color_wheel(false);
     this.hud.show_dialog(false);
@@ -789,6 +873,35 @@ class Game {
     $('lobby-room').classList.add('hidden');
     this.seat_choice = 0;
     this.set_card_style(this.local_card_style, { from_remote: true, silent: true });
+    this.set_music_track(this.local_music_track, { from_remote: true, save: false });
+  }
+
+  handle_room_lost(msg) {
+    if (this._return_lobby_timer) { clearTimeout(this._return_lobby_timer); this._return_lobby_timer = null; }
+    this._fast_catchup = false;
+    this._resuming_until = 0;
+    this._drain_gen++;
+    this.queue.length = 0;
+    this.draining = false;
+    this.online = null;
+    this.session = null;
+    this.me = LOCAL;
+    this.intent_lock_until = 0;
+    this.seat_choice = 0;
+    this.hud.show_color_wheel(false);
+    this.hud.show_dialog(false);
+    this.hud.set_afk_bar(false);
+    this.hud.set_banner(null);
+    this.hud.set_my_turn_cue(false);
+    this.hud.set_match_timer(-1);
+    $('result').classList.add('hidden');
+    $('lobby-entry').classList.remove('hidden');
+    $('lobby-room').classList.add('hidden');
+    this.set_card_style(this.local_card_style, { from_remote: true, silent: true });
+    this.set_music_track(this.local_music_track, { from_remote: true, save: false });
+    this.show('lobby');
+    this.lobby_say(msg, 'bad');
+    this.hud.toast(msg, 4500);
   }
 
   /**
@@ -870,7 +983,7 @@ class Game {
     const now = performance.now();
     if (now - (this._last_pointer_ray || 0) < 32) return;
     this._last_pointer_ray = now;
-    if (this.world.update_hover()) this.audio.click();
+    if (this.world.update_hover()) this.audio.card_hover();
     const sobre = this.world.hovered || this.world.deck_hit();
     this.world.canvas.style.cursor = sobre ? 'pointer' : '';
   }
@@ -933,7 +1046,7 @@ class Game {
   pick_color(c) {
     if (!this.session || this.session.is_afk?.(this.me)) return;
     const st = this.session.state;
-    const chooser = st.pending_roulette ? st.current : (st.resume ? st.resume.player : st.current);
+    const chooser = st.pending_roulette ? st.current : (st.resume ? st.resume.player : -1);
     if (chooser !== this.me) return;
     this.hud.show_color_wheel(false);
     this.order('color', { color: c }, () => this.session.choose_color(this.me, c));
@@ -1008,7 +1121,7 @@ class Game {
             this.world.set_hover_source('touch');
             this.world.set_touch_scrubbing(true);
             this.world.set_hover_enabled(true);
-            if (hit !== prev && this.world.hover_mesh(hit)) this.audio.click();
+            if (hit !== prev && this.world.hover_mesh(hit)) this.audio.card_lift();
             capturar(e.pointerId);
             return;
           }
@@ -1065,7 +1178,7 @@ class Game {
         if (now - ultimo_scrub < 20) return;
         ultimo_scrub = now;
         const cambio = this.world.update_hover(true);
-        if (cambio && this.world.hovered) this.audio.click();
+        if (cambio && this.world.hovered) this.audio.card_hover();
         return;
       }
       const tol = es_tactil ? TOUCH_SCRUB_TOL : 6;
@@ -1175,18 +1288,37 @@ class Game {
       this.set_card_style(target.id);
       $('card-styles').classList.remove('open');
     });
-    $('btn-settings').addEventListener('click', () => { this.audio.click(); this.sync_card_style_ui(); abrir('settings', true); });
+    $('btn-settings').addEventListener('click', () => { this.audio.click(); this.sync_card_style_ui(); this.sync_music_ui(); abrir('settings', true); });
     $('settings-close').addEventListener('click', () => abrir('settings', false));
     $('settings').addEventListener('click', (e) => { if (e.target.id === 'settings') abrir('settings', false); });
     $('set-worlds').addEventListener('click', () => { abrir('settings', false); this.render_worlds(); abrir('worlds', true); });
     $('set-cards').addEventListener('click', () => { abrir('settings', false); this.open_card_styles(); });
     $('set-sound').addEventListener('click', () => this.toggle_sound());
     $('btn-sound-game').addEventListener('click', () => this.toggle_sound());
+    $('set-volume-range')?.addEventListener('input', (e) => {
+      this.audio.unlock();
+      const pct = parseInt(e.target.value, 10);
+      this.set_volume(Number.isFinite(pct) ? pct : 0, true);
+    });
+    $('set-volume-range')?.addEventListener('change', () => {
+      this.audio.unlock();
+      if (this.audio.enabled && this.audio.volume > 0) this.audio.click();
+    });
+    $('set-music-select')?.addEventListener('change', (e) => {
+      this.audio.unlock();
+      this.set_music_track(e.target.value, { save: true });
+      if (this.audio.enabled && this.audio.volume > 0) this.audio.click();
+    });
+    $('set-music-vol-range')?.addEventListener('input', (e) => {
+      this.audio.unlock();
+      const pct = parseInt(e.target.value, 10);
+      this.set_music_volume(Number.isFinite(pct) ? pct : 0, true);
+      this.music.start();
+    });
     $('set-parallax').addEventListener('change', (e) => this.world.set_parallax(e.target.checked));
     $('set-parallax-range').addEventListener('input', (e) => {
-      const pct = parseInt(e.target.value, 10) || 0;
-      this.world.set_parallax_strength(pct / 100);
-      $('set-parallax-val').textContent = `${pct}%`;
+      const pct = parseInt(e.target.value, 10);
+      this.set_parallax_strength(Number.isFinite(pct) ? pct : 0, true);
     });
     $('set-fps')?.addEventListener('change', (e) => this.set_show_fps(e.target.checked, true));
     $('set-cam-dist-range')?.addEventListener('input', (e) => {
@@ -1214,6 +1346,20 @@ class Game {
     this.sync_hud();
     if (save) {
       try { localStorage.setItem('uno3d_cam_dist', String(val)); } catch (e) { /* sin memoria */ }
+    }
+  }
+
+  set_parallax_strength(pct, save = false) {
+    const raw = Number(pct);
+    const val = Math.max(0, Math.min(150, Math.round((Number.isFinite(raw) ? raw : 10) / 5) * 5));
+    this.parallax_strength_pct = val;
+    const range = $('set-parallax-range');
+    if (range && range.value !== String(val)) range.value = String(val);
+    const label = $('set-parallax-val');
+    if (label) label.textContent = `${val}%`;
+    this.world.set_parallax_strength(val / 100);
+    if (save) {
+      try { localStorage.setItem('uno3d_parallax_strength', String(val)); } catch (e) { /* sin memoria */ }
     }
   }
 
@@ -1266,13 +1412,103 @@ class Game {
     }
   }
 
+  sync_sound_ui() {
+    const on = this.audio.enabled && this.audio.volume > 0;
+    const btn = $('btn-sound');
+    if (btn) btn.textContent = `Sonido: ${on ? 'activado' : 'apagado'}`;
+    const state = $('set-sound-state');
+    if (state) state.textContent = on ? 'Activado 🔊' : 'Silencio 🔇';
+    const icon = $('sound-icon');
+    if (icon) icon.textContent = on ? '🔊' : '🔇';
+  }
+
+  set_volume(pct, save = false) {
+    const val = this.audio.set_volume(pct);
+    const range = $('set-volume-range');
+    if (range && range.value !== String(val)) range.value = String(val);
+    const label = $('set-volume-val');
+    if (label) label.textContent = `${val}%`;
+    if (save) {
+      try { localStorage.setItem('uno3d_volume', String(val)); } catch (e) {}
+    }
+    this.sync_sound_ui();
+  }
+
+  init_music_ui() {
+    const sel = $('set-music-select');
+    if (!sel) return;
+    sel.innerHTML = '';
+    for (const t of MUSIC_TRACKS) {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      opt.textContent = `${t.icon} ${t.name}`;
+      sel.appendChild(opt);
+    }
+  }
+
+  can_edit_music() {
+    return !this.online || !!this.online.is_leader;
+  }
+
+  sync_music_ui() {
+    const chosen = get_music_track(this.music_track).id;
+    const meta = get_music_track(chosen);
+    const guest = !this.can_edit_music();
+    const sel = $('set-music-select');
+    if (sel) {
+      if (sel.value !== chosen) sel.value = chosen;
+      sel.disabled = guest;
+    }
+    const lbl = $('set-music-name');
+    if (lbl) lbl.textContent = guest ? `${meta.name} ${meta.icon} (Sala)` : `${meta.name} ${meta.icon}`;
+    const note = $('set-music-note');
+    if (note) {
+      note.textContent = guest
+        ? 'En sala online solo quien creó la sala elige la música.'
+        : '';
+    }
+  }
+
+  set_music_track(id, opts = false) {
+    const save = typeof opts === 'object' ? !!opts.save : !!opts;
+    const from_remote = typeof opts === 'object' ? !!opts.from_remote : false;
+    if (!from_remote && !this.can_edit_music()) {
+      this.sync_music_ui();
+      this.hud.toast('Solo quien creó la sala puede cambiar la música.');
+      return this.music_track;
+    }
+    const chosen = this.music.set_track(id);
+    this.music_track = chosen;
+    if (!from_remote) {
+      this.local_music_track = chosen;
+      if (save) {
+        try { localStorage.setItem('uno3d_music_track', chosen); } catch (e) {}
+      }
+      if (this.online && this.online.is_leader) this.online.set_music_track(chosen);
+    }
+    this.sync_music_ui();
+    return chosen;
+  }
+
+  set_music_volume(pct, save = false) {
+    const val = this.music.set_volume(pct);
+    const range = $('set-music-vol-range');
+    if (range && range.value !== String(val)) range.value = String(val);
+    const lbl = $('set-music-vol-val');
+    if (lbl) lbl.textContent = `${val}%`;
+    if (save) {
+      try { localStorage.setItem('uno3d_music_vol', String(val)); } catch (e) {}
+    }
+  }
+
   toggle_sound() {
     this.audio.unlock();
     const on = !this.audio.enabled;
     this.audio.set_enabled(on);
-    $('btn-sound').textContent = `Sonido: ${on ? 'activado' : 'apagado'}`;
-    $('set-sound-state').textContent = on ? 'Activado 🔊' : 'Silencio 🔇';
-    $('sound-icon').textContent = on ? '🔊' : '🔇';
+    this.music.sync_gain();
+    try { localStorage.setItem('uno3d_sound_enabled', on ? '1' : '0'); } catch (e) {}
+    this.sync_sound_ui();
+    if (on) { this.music.start(); this.audio.click(); }
   }
 
   // ------------------------------------------------------------- escenarios
@@ -1626,12 +1862,13 @@ class Game {
         }
         if (Number.isInteger(e.hand_count)) this._update_seat_count(e.player, e.hand_count);
         else if (!local) this.sync_table_seat(e.player);
-        this.audio.card_hit();
         if (fast) {
+          this.audio.card_hit(card.draw_value >= 4 ? 1.25 : 0.9);
           this.world.sync_discard(st.discard.map((c) => c.to_dict()));
           if (card.type !== CardType.SKIP) this.world.hide_skip();
           break;
         }
+        this.audio.card_toss();
         if (card.draw_value >= 4) { this.world.shake(0.22); this.audio.explosion(); }
         // Marca el sitio del golpe. Las cartas de castigo y las que cortan el
         // turno tienen que sentirse distintas de un numero cualquiera.
@@ -1646,6 +1883,7 @@ class Game {
           { fromSelf: local, startRot: startPose ? startPose.rot : undefined },
         );
         if (!this.session || gen !== this._drain_gen) return;
+        this.audio.card_hit(card.is_draw || card.is_wild ? 1.22 : 1.0);
         this.world.sync_discard(st.discard.map((c) => c.to_dict()));
         // El cilindro de «saltado» solo se queda si la carta corta el turno.
         if (card.type !== CardType.SKIP) this.world.hide_skip();
@@ -1653,6 +1891,7 @@ class Game {
       }
       case 'discard_all':
         this.hud.toast(`¡Descarta todo! ${e.cards.length} cartas más`);
+        this.audio.discard_all(e.cards.length);
         this.world.sync_discard(st.discard.map((c) => c.to_dict()));
         if (e.player === this.me) this.world.sync_hand(st.hands[this.me], new Set(), false);
         if (Number.isInteger(e.hand_count)) this._update_seat_count(e.player, e.hand_count);
@@ -1662,26 +1901,31 @@ class Game {
       case 'color_changed':
         this.world.set_ring(e.color, st.direction);
         this.world.color_burst(e.color, 40);
-        this.audio.click();
+        this.audio.color_change(e.color);
         break;
       case 'direction_changed':
         this.world.set_ring(st.active_color, e.direction);
         this.hud.toast(e.direction > 0 ? 'Sentido horario ↻' : 'Sentido antihorario ↺');
+        this.audio.reverse();
         if (!fast) await wait(0.12);
         break;
       case 'skipped':
         this.hud.stamp_skipped(e.player);
         this.world.show_skip(st.active_color, true, st.discard[st.discard.length - 1] || null);
         this.hud.burst('¡SALTADO!');
-        this.audio.block();
+        this.audio.skip();
         if (!fast) await wait(0.2);
         break;
       case 'skip_everyone':
         this.hud.float(e.player, '¡Otra vez!');
+        this.audio.skip();
         if (!fast) await wait(0.2);
         break;
       case 'penalty_changed':
-        if (e.amount > 0) this.hud.set_banner(`¡ACUMULACIÓN +${e.amount}!`);
+        if (e.amount > 0) {
+          this.hud.set_banner(`¡ACUMULACIÓN +${e.amount}!`);
+          this.audio.stack_up(e.amount);
+        }
         break;
       case 'hands_swapped':
         this.hud.float(e.a, '¡Cambio!');
@@ -1690,7 +1934,7 @@ class Game {
           if (Array.isArray(e.counts) && Number.isInteger(e.counts[i])) this._update_seat_count(i, e.counts[i]);
           else this.sync_table_seat(i);
         }
-        this.audio.deal();
+        this.audio.shuffle();
         if (!fast) await wait(0.45);
         break;
       case 'hands_rotated':
@@ -1699,7 +1943,7 @@ class Game {
           if (Array.isArray(e.counts) && Number.isInteger(e.counts[i])) this._update_seat_count(i, e.counts[i]);
           else this.sync_table_seat(i);
         }
-        this.audio.deal();
+        this.audio.shuffle();
         if (!fast) await wait(0.45);
         break;
       case 'uno_window_opened':
@@ -1714,12 +1958,12 @@ class Game {
         break;
       case 'uno_caught':
         this.hud.toast(`¡PILLADO! ${this.session.names[e.target]} roba ${e.cards}`);
-        this.audio.block();
+        this.audio.uno_caught();
         if (!fast) await wait(0.2);
         break;
       case 'uno_missed':
         this.hud.toast(`${this.session.names[e.player]} no dijo UNO: roba ${e.cards}`);
-        this.audio.block();
+        this.audio.uno_caught();
         if (!fast) await wait(0.2);
         break;
       case 'challenge_resolved': {
@@ -1732,24 +1976,29 @@ class Game {
           : null;
         if (!e.challenged) {
           this.hud.toast(`${cName} aceptó y roba ${amt}`);
+          this.audio.card_hit(0.9);
         } else if (e.success) {
           const what = colName ? `${lName} SÍ tenía una carta de color ${colName}.`
             : (e.one ? `${lName} SÍ tenía ${e.one}.` : `${lName} tenía la carta.`);
           this.hud.toast(`¡Desafío acertado! ${what} ${lName} roba ${amt}.`);
+          this.audio.challenge(true);
         } else {
           const what = colName ? `${lName} NO tenía ninguna carta de color ${colName}.`
             : (e.neg ? `${lName} NO tenía ${e.neg}.` : `${lName} no la tenía.`);
           this.hud.toast(`Desafío fallido: ${what} ${cName} roba ${fail}.`);
+          this.audio.challenge(false);
         }
         if (!fast) await wait(0.35);
         break;
       }
       case 'roulette_done':
         this.hud.toast(`Ruleta: ${e.count} cartas hasta sacar ${(FACE_NAMES[e.color] || COLOR_LABELS[e.color]).toLowerCase()}`);
+        this.audio.roulette();
         if (!fast) await wait(0.2);
         break;
       case 'roulette_exhausted':
         this.hud.toast('Mazo agotado durante la ruleta');
+        this.audio.block();
         break;
       case 'player_eliminated':
         this.hud.float(e.player, '¡Eliminado!');
@@ -1760,20 +2009,25 @@ class Game {
         break;
       case 'deck_reshuffled':
         this.hud.toast('Se baraja el descarte');
+        this.audio.shuffle();
         this.world.sync_deck(st.deck.length);
         this.world.sync_discard(st.discard.map((c) => c.to_dict()));
         break;
       case 'deck_empty':
         this.hud.toast('No quedan cartas para robar');
+        this.audio.block();
         break;
       case 'jump_in':
         this.hud.toast('¡Jump-In!');
+        this.audio.jump_in();
         break;
       case 'turn_timeout':
         this.hud.toast('Tiempo agotado');
+        this.audio.timeout();
         break;
       case 'match_timeout':
         this.hud.toast('¡Se acabó el tiempo de la partida!');
+        this.audio.timeout();
         break;
       case 'bot_takeover': {
         const name = this.session.names[e.player] || 'El jugador';
@@ -1793,18 +2047,26 @@ class Game {
         break;
       }
       case 'drawn_playable':
-        if (e.player === this.me) this.hud.toast('Puedes jugar esa carta o pasar');
+        if (e.player === this.me) this.hud.toast('¡Jugaste la carta robada!');
         break;
       case 'turn_changed':
         this.world.pulse_ring();
+        if (!fast && st.current === this.me && st.phase === Phase.PLAYING) {
+          this.audio.turn_mine();
+        }
         this.sync_hud();
         break;
-      case 'round_over':
-        this.audio.victory();
+      case 'round_over': {
+        const teamsOn = !!(st.teams && can_team_mode(st.player_count));
+        const wonByMe = e.winner === this.me
+          || (teamsOn && team_of(e.winner, st.player_count) === team_of(this.me, st.player_count));
+        if (wonByMe) this.audio.victory();
+        else this.audio.defeat();
         if (!fast) await wait(0.5);
         if (!this.session) break;
         this.show_result(e);
         break;
+      }
       case 'game_over':
         break;
       default:
@@ -1829,7 +2091,7 @@ class Game {
       if (!this.session || gen !== this._drain_gen) return;
       const e = run[i];
       this.world.sync_deck(e.deck_count);
-      this.audio.draw_card();
+      this.audio.draw_card(i);
       const mia = player === this.me;
       this.world.animate_draw(this.world.seat_world_position(player, 0.2),
         mia ? CardData.from_dict(e.card) : null, player);
@@ -1938,7 +2200,6 @@ class Game {
     if (wheel || dlg) this.hud.set_banner(null, false);
 
     // Botones
-    this.hud.set_pass(!is_my_afk && eng.can_pass(st, this.me));
     this.hud.set_afk_bar(is_my_afk);
     const w = st.uno_window;
     if (w && w.player !== this.me) this.hud.set_uno('catch');

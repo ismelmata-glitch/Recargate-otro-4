@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1ea7f2">
 <title>Uno con Amigos</title>
-<meta name="claude:search" content="Juego de cartas 3D en el navegador, en español, inspirado en UNO clásico y UNO Show 'Em No Mercy. Se juega sobre un planeta curvo o una mesa interior, con 32 escenarios 3D intercambiables en vivo. Hasta 6 jugadores, contra bots o en sala online. Uno con Amigos.">
+<meta name="claude:search" content="Juego de cartas 3D en el navegador, en español, inspirado en UNO clásico y UNO Show 'Em No Mercy. Se juega sobre un planeta curvo o una mesa interior, con 33 escenarios 3D intercambiables en vivo. Hasta 6 jugadores, contra bots o en sala online. Uno con Amigos.">
 <link rel="icon" href="assets/cards/classic/card_back.svg">
 <link rel="icon" type="image/png" sizes="64x64" href="assets/icons/favicon-64.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -64,8 +64,6 @@
   </div>
 
   <div id="avatars"></div>
-
-  <button id="btn-pass" type="button" class="pass-btn interactive hidden">Pasar turno ⏭</button>
 
   <div id="afk-bar" class="afk-bar interactive hidden">
     <span class="afk-msg">La IA está jugando por ti</span>
@@ -126,6 +124,17 @@
     <button id="set-sound" type="button" class="set-row">
       <span>Sonido</span><span id="set-sound-state">Activado 🔊</span>
     </button>
+    <div class="set-block">
+      <div class="set-slider-row"><span>Volumen efectos</span><span id="set-volume-val">75%</span></div>
+      <input id="set-volume-range" type="range" min="0" max="100" step="5" value="75" aria-label="Volumen de efectos">
+    </div>
+    <div class="set-block music-block">
+      <div class="set-slider-row"><span>Música de fondo</span><span id="set-music-name">Overworld de Leyenda 🗡️</span></div>
+      <select id="set-music-select" class="set-select" aria-label="Música de fondo"></select>
+      <div class="set-note set-cards-note" id="set-music-note"></div>
+      <div class="set-slider-row" style="margin-top:8px"><span>Volumen música</span><span id="set-music-vol-val">35%</span></div>
+      <input id="set-music-vol-range" type="range" min="0" max="100" step="5" value="35" aria-label="Volumen de música">
+    </div>
     <button id="set-worlds" type="button" class="set-row sky">
       <span>Escenario actual</span><span id="set-world-name">Isla Clásica 🌍</span>
     </button>
@@ -138,8 +147,8 @@
         <span>Movimiento de cámara</span>
         <input id="set-parallax" type="checkbox" checked>
       </label>
-      <div class="set-slider-row"><span>Intensidad</span><span id="set-parallax-val">100%</span></div>
-      <input id="set-parallax-range" type="range" min="0" max="150" step="5" value="100">
+      <div class="set-slider-row"><span>Intensidad</span><span id="set-parallax-val">10%</span></div>
+      <input id="set-parallax-range" type="range" min="0" max="150" step="5" value="10">
     </div>
     <div class="set-block dist-block">
       <div class="set-slider-row">
@@ -234,7 +243,7 @@
   </div>
   <div class="menu-badges">
     <span class="menu-badge">🌍 Planeta Tierra 3D</span>
-    <span id="menu-styles-badge" class="menu-badge">🃏 34 Estilos de Baraja</span>
+    <span id="menu-styles-badge" class="menu-badge">🃏 35 Estilos de Baraja</span>
     <span class="menu-badge">⚡ Modos Clásico & No Mercy</span>
   </div>
   <div class="menu-col">

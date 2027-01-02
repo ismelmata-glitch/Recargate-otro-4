@@ -109,7 +109,6 @@ export class GameSession {
   play_card(player, card_id) { return this._human_blocked(player) ? [] : this._emit(this.engine.play_card(this.state, player, card_id)); }
   jump_in(player, card_id) { return this._human_blocked(player) ? [] : this._emit(this.engine.jump_in(this.state, player, card_id)); }
   draw(player) { return this._human_blocked(player) ? [] : this._emit(this.engine.draw(this.state, player)); }
-  pass_turn(player) { return this._human_blocked(player) ? [] : this._emit(this.engine.pass_turn(this.state, player)); }
   choose_color(player, color) { return this._human_blocked(player) ? [] : this._emit(this.engine.choose_color(this.state, player, color)); }
   choose_swap_target(player, t) { return this._human_blocked(player) ? [] : this._emit(this.engine.choose_swap_target(this.state, player, t)); }
   resolve_challenge(player, c) { return this._human_blocked(player) ? [] : this._emit(this.engine.resolve_challenge(this.state, player, c)); }
@@ -199,7 +198,6 @@ export class GameSession {
           // Anuncia UNO si se queda con una (puede olvidarlo).
           return out;
         }
-        if (d.action === 'pass') return e.pass_turn(st, p);
         return e.draw(st, p);
       }
       case 'color': return e.choose_color(st, p, this.bot.choose_color(e, st, p));

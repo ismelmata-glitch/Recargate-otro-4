@@ -53,6 +53,7 @@ import museo_egipcio from './museo_egipcio.js';
 import pirata_galeon from './pirata_galeon.js';
 import steampunk from './steampunk.js';
 import templo_sakura from './templo_sakura.js';
+import reino_hyrule from './reino_hyrule.js';
 import neon from './neon.js';
 import dorado from './dorado.js';
 
@@ -89,6 +90,7 @@ const STYLE_MODULES = [
   pirata_galeon,
   steampunk,
   templo_sakura,
+  reino_hyrule,
   neon,
   dorado,
 ];

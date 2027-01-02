@@ -5,25 +5,27 @@ import { CARD_STYLES, DEFAULT_CARD_STYLE, get_card_style, set_card_style, active
 import { CardColor } from '../src/card_data.js';
 import { hand_card_slot, hand_hover_pose, hand_z_step, pick_fan_slot, is_touch_drag_up } from '../src/hand_layout.js';
 import { FLIGHT_PRESETS, create_card_flight, sample_card_flight } from '../src/card_motion.js';
+import { MUSIC_TRACKS, DEFAULT_MUSIC_TRACK, get_music_track, clamp_music_vol_pct } from '../src/music_manager.js';
 
 test('escenarios modulares registrados sin duplicados ni fugas de arranque', () => {
-  assert.equal(SCENARIOS.length, 32);
+  assert.equal(SCENARIOS.length, 33);
   const ids = new Set(SCENARIOS.map((s) => s.id));
-  assert.equal(ids.size, 32);
+  assert.equal(ids.size, 33);
   assert.equal(get_scenario(DEFAULT_SCENARIO).id, 'tierra');
   assert.equal(get_scenario('inexistente').id, 'tierra');
   assert.equal(is_planet('tierra'), true);
+  assert.equal(is_planet('reino_hyrule'), true);
   assert.equal(is_planet('alfombra'), false);
   assert.equal(is_planet('cafeteria'), false);
-  assert.equal(SCENARIOS.filter((s) => s.cat === 'planet').length, 10);
+  assert.equal(SCENARIOS.filter((s) => s.cat === 'planet').length, 11);
   assert.equal(SCENARIOS.filter((s) => s.cat === 'interior').length, 22);
 });
 
 test('estilos de cartas por escenario mas especiales registrados y conmutables', () => {
-  assert.equal(CARD_STYLES.length, 34);
+  assert.equal(CARD_STYLES.length, 35);
   const ids = new Set(CARD_STYLES.map((s) => s.id));
-  assert.equal(ids.size, 34);
-  assert.equal(CARD_STYLES.filter((s) => s.cat === 'planet').length, 10);
+  assert.equal(ids.size, 35);
+  assert.equal(CARD_STYLES.filter((s) => s.cat === 'planet').length, 11);
   assert.equal(CARD_STYLES.filter((s) => s.cat === 'interior').length, 22);
   assert.equal(CARD_STYLES.filter((s) => s.cat === 'special').length, 2);
 
@@ -61,7 +63,7 @@ test('estilos de cartas por escenario mas especiales registrados y conmutables',
       }
     }
   }
-  assert.equal(highlightModes.size, 22, 'Cada estilo de carta debe tener su propio modo de resaltado');
+  assert.equal(highlightModes.size, 23, 'Cada estilo de carta debe tener su propio modo de resaltado');
   set_card_style('dorado');
   assert.deepEqual([...FACE_NAMES], ['Rojo', 'Azul', 'Verde', 'Amarillo']);
   set_card_style('alfombra');
@@ -169,6 +171,22 @@ test('cinemática orgánica de vuelo de cartas: curva suave, giro, elasticidad y
   const dy1 = b.y - a.y, dy2 = c.y - b.y;
   assert.ok(Math.abs(dx2 - dx1) < 0.08, 'Movimiento horizontal suave sin quiebre en la cima');
   assert.ok(Math.abs(dy2 - dy1) < 0.08, 'Movimiento vertical suave sin quiebre en la cima');
+});
+
+test('pistas de musica de fondo registradas sin duplicados y con volumen seguro', () => {
+  assert.equal(MUSIC_TRACKS.length, 11);
+  const ids = new Set(MUSIC_TRACKS.map((t) => t.id));
+  assert.equal(ids.size, MUSIC_TRACKS.length);
+  assert.equal(get_music_track(DEFAULT_MUSIC_TRACK).id, 'zelda_overworld');
+  assert.equal(get_music_track('inexistente').id, 'zelda_overworld');
+  assert.equal(get_music_track('off').bpm, 0);
+  for (const t of MUSIC_TRACKS) {
+    if (t.id !== 'off') assert.ok(t.bpm > 0, `BPM invalido en ${t.id}`);
+  }
+  assert.equal(clamp_music_vol_pct(150), 100);
+  assert.equal(clamp_music_vol_pct(-10), 0);
+  assert.equal(clamp_music_vol_pct(37), 35);
+  assert.equal(clamp_music_vol_pct(NaN), 35);
 });
 
 

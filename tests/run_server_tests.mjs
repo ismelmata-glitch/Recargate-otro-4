@@ -48,7 +48,6 @@ function conducir(c, asiento) {
           return;
         }
         if (!st.has_drawn) c.room.send_intent('draw');
-        else c.room.send_intent('pass');
         return;
       }
       case Phase.CHOOSING_COLOR: return c.room.send_intent('color', { color: 0 });
@@ -144,6 +143,17 @@ async function pruebas() {
   await dormir(150);
   check('un invitado no puede cambiar el estilo en el servidor',
     a.room.card_style === 'dorado' && b.room.card_style === 'dorado');
+
+  // Solo quien crea la sala puede cambiar la musica (predeterminada: zelda_overworld).
+  check('musica predeterminada en servidor es zelda_overworld',
+    a.room.music_track === 'zelda_overworld' && b.room.music_track === 'zelda_overworld');
+  a.room.set_music_track('templo_astral');
+  check('musica del anfitrion llega al invitado',
+    await hasta(() => b.room.music_track === 'templo_astral'));
+  b.room._send('rpc_request_set_music_track', { music_track: 'arcade_hero' });
+  await dormir(150);
+  check('un invitado no puede cambiar la musica en el servidor',
+    a.room.music_track === 'templo_astral' && b.room.music_track === 'templo_astral');
 
   // ------------------------------------------------------- reparto
   a.room.start(3);                               // 2 humanos + 1 bot
@@ -327,7 +337,6 @@ async function pruebas() {
         const ids = eng.playable_ids(st, asiento);
         if (ids.length) { c.room.send_intent('play', { card_id: ids[0] }); return; }
         if (!st.has_drawn) c.room.send_intent('draw');
-        else c.room.send_intent('pass');
         return;
       }
       case Phase.CHOOSING_COLOR: return c.room.send_intent('color', { color: 0 });
@@ -353,6 +362,8 @@ async function pruebas() {
     check('al volver a la sala se quitan los bots previos',
       h3.log.return_lobby?.players?.length === 2
       && h3.log.return_lobby.players.every((p) => !p.bot));
+    check('al volver a la sala se recuerda la cantidad de jugadores/bots',
+      h3.log.return_lobby?.seat_count === 4 && g3.log.return_lobby?.seat_count === 4);
 
     const f3 = cliente('Elena');
     await f3.room.join(code3, 'Elena');
@@ -475,7 +486,6 @@ async function pruebas() {
       const ids = eng.playable_ids(st, seat);
       if (ids.length) c.room.send_intent('play', { card_id: ids[0] });
       else if (!st.has_drawn) c.room.send_intent('draw');
-      else c.room.send_intent('pass');
     } else if (st.phase === Phase.CHOOSING_COLOR) c.room.send_intent('color', { color: 0 });
     else if (st.phase === Phase.CHOOSING_SWAP_TARGET) c.room.send_intent('swap', { target: 1 - seat });
     else if (st.phase === Phase.CHALLENGING) c.room.send_intent('challenge', { value: false });
@@ -499,6 +509,51 @@ async function pruebas() {
   n1.room.close();
   n2Back.room.close();
   await dormir(150);
+
+  // -------------------------------------- recuperacion ante no_seat / sala cerrada
+  const recSent = [];
+  let lostMsg = '';
+  let normalErr = '';
+  const fakeRoom = new ServerRoom({
+    on_lobby: () => {},
+    on_start: () => {},
+    on_events: () => {},
+    on_state: () => {},
+    on_info: () => {},
+    on_error: (m) => { normalErr = m; },
+    on_room_lost: (m) => { lostMsg = m; },
+  });
+  fakeRoom.ws = { readyState: 1, send: (raw) => recSent.push(JSON.parse(raw)), close: () => {} };
+  fakeRoom.code = 'ABCDEF';
+  fakeRoom.token = 'tok-123';
+  fakeRoom.me_seat = 0;
+
+  // 1) Al recibir no_seat tras elegir color, reintenta reconectar y reenvia el color tras rpc_room_token.
+  fakeRoom.send_intent('color', { color: 2 });
+  fakeRoom._on('rpc_sync_error', { code: 'no_seat', message: 'No estas en ninguna sala.' });
+  check('no_seat intenta reconectar con code+token en vez de atascar la rueda',
+    recSent.some((m) => m.method === 'rpc_request_reconnect' && m.payload.code === 'ABCDEF' && m.payload.token === 'tok-123')
+    && !normalErr && !lostMsg);
+  fakeRoom._on('rpc_room_token', { code: 'ABCDEF', token: 'tok-123', seat: 0 });
+  const colorReplays = recSent.filter((m) => m.method === 'rpc_request_choose_color' && m.payload.color === 2);
+  check('tras reconectar reenvia automaticamente la eleccion de color reciente', colorReplays.length === 2);
+
+  // 2) Si la sala ya no existe durante una partida activa, sale limpiamente con on_room_lost.
+  fakeRoom._on('rpc_sync_error', { code: 'no_room', message: 'Esa sala no existe.' });
+  check('sala cerrada en partida activa dispara on_room_lost y cierra la conexion',
+    !!lostMsg && fakeRoom.closing && !fakeRoom.ws);
+
+  // 3) Al escribir mal un codigo al entrar (sin token), sigue usando on_error normal.
+  let joinLost = '';
+  let joinErr = '';
+  const joinRoom = new ServerRoom({
+    on_lobby: () => {}, on_start: () => {}, on_events: () => {}, on_state: () => {},
+    on_error: (m) => { joinErr = m; },
+    on_room_lost: (m) => { joinLost = m; },
+  });
+  joinRoom._on('rpc_sync_error', { code: 'no_room', message: 'Esa sala no existe.' });
+  check('codigo inexistente al entrar usa on_error normal y no on_room_lost',
+    joinErr === 'Esa sala no existe.' && !joinLost);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
