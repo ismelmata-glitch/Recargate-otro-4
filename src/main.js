@@ -1608,7 +1608,7 @@ class Game {
         // del descarte: asi las cartas que vuelan se convierten en tu mano.
         this.sync_hud();
         this.world.sync_deck(st.deck.length);
-        await this.world.animate_play(e.first_card, this.world.deck_top_position());
+        await this.world.animate_play(e.first_card, this.world.deck_top_position(), { opening: true });
         if (!this.session) return;
         this.world.sync_discard(st.discard.map((c) => c.to_dict()));
         this.audio.card_hit();
@@ -1618,6 +1618,8 @@ class Game {
       }
       case 'card_played': {
         const local = e.player === this.me;
+        const card = CardData.from_dict(e.card);
+        const startPose = local ? this.world.card_world_pose(card.id) : null;
         if (local) {
           // La carta sale de la mano antes de volar: si no, se veria dos veces.
           this.world.sync_hand(st.hands[this.me], new Set(), false);
@@ -1625,7 +1627,6 @@ class Game {
         if (Number.isInteger(e.hand_count)) this._update_seat_count(e.player, e.hand_count);
         else if (!local) this.sync_table_seat(e.player);
         this.audio.card_hit();
-        const card = CardData.from_dict(e.card);
         if (fast) {
           this.world.sync_discard(st.discard.map((c) => c.to_dict()));
           if (card.type !== CardType.SKIP) this.world.hide_skip();
@@ -1639,7 +1640,11 @@ class Game {
         if (card.is_draw || CORTA.includes(card.type)) {
           this.world.shockwave(card.is_wild ? st.active_color : card.color);
         }
-        await this.world.animate_play(e.card, this.world.seat_world_position(e.player, 0.3));
+        await this.world.animate_play(
+          e.card,
+          startPose ? startPose.pos : this.world.seat_world_position(e.player, 0.3),
+          { fromSelf: local, startRot: startPose ? startPose.rot : undefined },
+        );
         if (!this.session || gen !== this._drain_gen) return;
         this.world.sync_discard(st.discard.map((c) => c.to_dict()));
         // El cilindro de «saltado» solo se queda si la carta corta el turno.
@@ -1827,7 +1832,7 @@ class Game {
       this.audio.draw_card();
       const mia = player === this.me;
       this.world.animate_draw(this.world.seat_world_position(player, 0.2),
-        mia ? CardData.from_dict(e.card) : null);
+        mia ? CardData.from_dict(e.card) : null, player);
       if (Number.isInteger(e.hand_count)) this._update_seat_count(player, e.hand_count);
       else if (!mia) this.sync_table_seat(player);
       await wait(0.08);                       // 0,08 s entre cartas

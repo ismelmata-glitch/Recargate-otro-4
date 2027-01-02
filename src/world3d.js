@@ -18,6 +18,7 @@ import {
   make_sky_tex, PLANET_R, TABLE_TOP_Y,
 } from './scenarios/index.js';
 import { hand_card_slot, hand_hover_pose, pick_fan_slot } from './hand_layout.js';
+import { create_card_flight, sample_card_flight } from './card_motion.js';
 import {
   SEAT_LAYOUTS, SLOT,
   default_opp_scale, opp_fan_spread, seat_fan_pose,
@@ -117,6 +118,22 @@ const FACE_W = CARD_W - 0.012;
 const FACE_H = CARD_H - 0.012;
 const FACE_GEO = face_geo(rounded_shape(FACE_W, FACE_H, CARD_R - 0.006), FACE_W, FACE_H);
 const HL_GEO = new THREE.PlaneGeometry(CARD_W * (HL_TEX_W / 512), CARD_H * (HL_TEX_H / 768));
+const SHADOW_GEO = new THREE.PlaneGeometry(CARD_W * 1.18, CARD_H * 1.06);
+const SHADOW_TEX = (() => {
+  if (typeof document === 'undefined') return null;
+  const cv = document.createElement('canvas');
+  cv.width = 64; cv.height = 64;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 6, 32, 32, 31);
+  g.addColorStop(0, 'rgba(0,0,0,0.92)');
+  g.addColorStop(0.55, 'rgba(0,0,0,0.48)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.needsUpdate = true;
+  return tex;
+})();
 const CORE_MAT = new THREE.MeshBasicMaterial({
   color: 0xe6ecf2, side: THREE.FrontSide,
   polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2,
@@ -440,6 +457,11 @@ export class World3D {
     this.bursts = [];
     this._burst_pool = [];
     this._fly_pool = [];
+    this._flights = [];
+    this._flight_sample = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, shScale: 1, shAlpha: 0 };
+    this._flight_seq = 0;
+    this._last_play_dir = { dx: 0, dz: 0, active: false };
+    this._seat_recoil_ts = [0, 0, 0, 0, 0, 0];
     this.flying = 0;
     this.animated = [];
     this.particles = null;
@@ -1371,6 +1393,8 @@ export class World3D {
       return;
     }
     this.discard.userData.sig = sig;
+    const prevLen = this.discard.children.length;
+    const prevTopId = prevLen ? this.discard.children[prevLen - 1].userData?.card?.id : null;
     while (this.discard.children.length < shown.length) {
       const c = this._card(CardData.from_dict(shown[0]));
       this.discard.add(c);
@@ -1379,6 +1403,11 @@ export class World3D {
       const c = this.discard.children[this.discard.children.length - 1];
       dispose_deep(c); this.discard.remove(c);
     }
+    const newTopId = shown.length ? shown[shown.length - 1].id : null;
+    const skidTop = !!(this._last_play_dir.active && newTopId !== null && newTopId !== prevTopId);
+    const skidDx = this._last_play_dir.dx;
+    const skidDz = this._last_play_dir.dz;
+    if (skidTop) this._last_play_dir.active = false;
     shown.forEach((d, i) => {
       const c = this.discard.children[i];
       const cardObj = CardData.from_dict(d);
@@ -1388,12 +1417,31 @@ export class World3D {
         c.userData.front.visible = true;
       }
       if (c.userData.back) c.userData.back.visible = false;
-      c.rotation.set(-Math.PI / 2, 0, ((i * 2654435761) % 1000 / 1000 - 0.5) * 0.5);
-      c.position.set(((i * 40503) % 100 / 100 - 0.5) * 0.12, i * DISCARD_STEP_Y, ((i * 69621) % 100 / 100 - 0.5) * 0.12);
+      const targetYaw = ((i * 2654435761) % 1000 / 1000 - 0.5) * 0.5;
+      const targetX = ((i * 40503) % 100 / 100 - 0.5) * 0.12;
+      const targetY = i * DISCARD_STEP_Y;
+      const targetZ = ((i * 69621) % 100 / 100 - 0.5) * 0.12;
+      this._kill(c);
       this._order(c, 110 + i * 3);
-      c.updateMatrix();
-      c.matrixAutoUpdate = false;
       c.visible = true;
+      if (skidTop && i === shown.length - 1) {
+        // Pequeño derrape de fricción al caer la nueva carta superior sobre el descarte.
+        c.matrixAutoUpdate = true;
+        c.position.set(targetX - skidDx * 0.14, targetY + 0.035, targetZ - skidDz * 0.14);
+        c.rotation.set(-Math.PI / 2, 0, targetYaw - (skidDx >= 0 ? 0.09 : -0.09));
+        this._tween(c, c.position, { x: targetX, y: targetY, z: targetZ }, 0.16, Easing.outCubic, () => {
+          c.position.set(targetX, targetY, targetZ);
+          c.rotation.set(-Math.PI / 2, 0, targetYaw);
+          c.updateMatrix();
+          c.matrixAutoUpdate = false;
+        });
+        this._tween(c, c.rotation, { x: -Math.PI / 2, y: 0, z: targetYaw }, 0.16, Easing.outCubic);
+      } else {
+        c.rotation.set(-Math.PI / 2, 0, targetYaw);
+        c.position.set(targetX, targetY, targetZ);
+        c.updateMatrix();
+        c.matrixAutoUpdate = false;
+      }
     });
     if (this.skip.visible) this.skip.position.y = this.discard_top_y() + 0.08 + SKIP_HEIGHT / 2;
   }
@@ -1548,17 +1596,17 @@ export class World3D {
       m.visible = true;
 
       if (nueva) {
-        // La que llega sube a su sitio desde un poco mas abajo, para que se
-        // vea de donde sale y que el abanico le ha hecho hueco.
-        m.position.set(bx, restY - 0.55, bz);
-        m.rotation.set(0, 0, brz);
-        m.scale.setScalar(0.45);
-        this._tween(m, m.position, { x: bx, y: restY, z: bz }, 0.3, Easing.outBack);
-        this._tween(m, m.scale, { x: 1, y: 1, z: 1 }, 0.3, Easing.outBack);
+        // La carta recién robada entra inclinada desde el lateral y se asienta con resorte.
+        m.position.set(bx - 0.34, restY - 0.42, bz - 0.08);
+        m.rotation.set(0.18, 0.14, brz - 0.28);
+        m.scale.setScalar(0.72);
+        this._tween(m, m.position, { x: bx, y: restY, z: bz }, 0.32, Easing.outBack);
+        this._tween(m, m.rotation, { x: 0, y: 0, z: brz }, 0.34, Easing.outBack);
+        this._tween(m, m.scale, { x: 1, y: 1, z: 1 }, 0.28, Easing.outBack);
       } else {
-        this._tween(m, m.position, { x: bx, y: restY, z: bz }, 0.24, Easing.outCubic);
-        this._tween(m, m.rotation, { x: 0, y: 0, z: brz }, 0.24, Easing.outCubic);
-        this._tween(m, m.scale, { x: 1, y: 1, z: 1 }, 0.24, Easing.outCubic);
+        this._tween(m, m.position, { x: bx, y: restY, z: bz }, 0.26, Easing.outCubic);
+        this._tween(m, m.rotation, { x: 0, y: 0, z: brz }, 0.3, Easing.outBack);
+        this._tween(m, m.scale, { x: 1, y: 1, z: 1 }, 0.22, Easing.outCubic);
       }
       this.hand_meshes.push(m);
     });
@@ -1703,8 +1751,65 @@ export class World3D {
   shake(dur = 0.2) { this.shake_timer = dur; }
 
   // ------------------------------------------------------------------ vuelos
-  /** Una carta que vuela de un sitio a otro haciendo un arco (reutiliza mallas del pool). */
-  fly(from, to, card, face_up, on_done) {
+  /** Retroceso sutil del mazo al sacar una carta. */
+  punch_deck() {
+    if (!this.deck_group.visible) return;
+    this._kill(this.deck_group);
+    this.deck_group.scale.set(1.04, 0.94, 1.04);
+    this._tween(this.deck_group, this.deck_group.scale, { x: 1, y: 1, z: 1 }, 0.16, Easing.outBack);
+  }
+
+  /** Pequeño rebote firme al golpear una carta el descarte. */
+  punch_discard(heavy = false) {
+    if (this.dragging) return;
+    this._kill(this.discard);
+    const sx = heavy ? 1.07 : 1.035;
+    const sy = heavy ? 0.93 : 0.965;
+    this.discard.scale.set(sx, sy, sx);
+    this._tween(this.discard, this.discard.scale, { x: 1, y: 1, z: 1 }, heavy ? 0.2 : 0.14, Easing.outBack);
+  }
+
+  /** Micro-impulso cuando el abanico de un rival atrapa una carta robada. */
+  punch_seat(slot) {
+    if (!slot || slot < 1 || slot > 5) return;
+    const g = this.fans[slot];
+    if (!g) return;
+    const now = performance.now();
+    if (now - this._seat_recoil_ts[slot] < 90) return;
+    this._seat_recoil_ts[slot] = now;
+    this._kill(g);
+    g.scale.set(1.045, 1.045, 1.045);
+    this._tween(g, g.scale, { x: 1, y: 1, z: 1 }, 0.14, Easing.outCubic);
+  }
+
+  _ensure_flight_shadow(c) {
+    if (!SHADOW_TEX) return null;
+    if (c.userData.shadow) return c.userData.shadow;
+    const mat = new THREE.MeshBasicMaterial({
+      map: SHADOW_TEX, transparent: true, opacity: 0.25, depthWrite: false,
+    });
+    const sh = new THREE.Mesh(SHADOW_GEO, mat);
+    sh.rotation.x = -Math.PI / 2;
+    sh.renderOrder = 104;
+    c.userData.shadow = sh;
+    return sh;
+  }
+
+  /** Posición y orientación actuales de una carta de la mano en el mundo. */
+  card_world_pose(card_id) {
+    const m = this.hand_meshes.find((x) => x.userData.card.id === card_id);
+    if (!m) return null;
+    this.hand.updateMatrixWorld(true);
+    const pos = m.getWorldPosition(new THREE.Vector3());
+    const rz = (m.rotation ? m.rotation.z : 0) || 0;
+    return {
+      pos,
+      rot: { x: this.hand.rotation.x, y: 0, z: rz },
+    };
+  }
+
+  /** Una carta que vuela con arco Bézier orgánico, alabeo, aleteo, giro y sombra ligera. */
+  fly(from, to, card, face_up, on_done, opts = {}) {
     this.flying++;
     let c = this._fly_pool.pop();
     if (c) {
@@ -1716,29 +1821,101 @@ export class World3D {
     c.matrixAutoUpdate = true;
     if (c.userData.front) c.userData.front.visible = true;
     if (c.userData.back) c.userData.back.visible = true;
-    c.position.copy(from);
-    c.rotation.set(0, face_up ? 0 : Math.PI, 0);
-    c.scale.setScalar(1);
+    if (c.userData.hl) c.userData.hl.visible = false;
     c.visible = true;
-    this._order(c, 600);
+    this._order(c, 600 + (this._flight_seq % 40));
     this.scene.add(c);
-    const peak = Math.max(from.y, to.y) + 2.8;
-    const done = () => {
+
+    // Sombra radial reutilizada (0 shadow maps) limitada durante ráfagas grandes.
+    const useShadow = this._flights.length < 10 ? this._ensure_flight_shadow(c) : null;
+    if (useShadow) {
+      useShadow.visible = true;
+      this.scene.add(useShadow);
+    }
+
+    // Semilla alterna ligeramente izquierda/derecha para que las ráfagas respiren.
+    const seq = ++this._flight_seq;
+    const seed = Number.isFinite(opts.seed)
+      ? opts.seed
+      : ((seq * 0.61803398875 + Math.random() * 0.25) % 1);
+    const startRot = opts.startRot || { x: -Math.PI / 2, y: face_up ? 0 : Math.PI, z: 0 };
+    const endRot = opts.endRot || { x: -Math.PI / 2, y: face_up ? 0 : Math.PI, z: (seed - 0.5) * 0.36 };
+    const kind = opts.kind || (face_up ? 'play' : 'deal');
+    const flight = create_card_flight({
+      kind,
+      from,
+      to,
+      startRot,
+      endRot,
+      seed,
+      flip: opts.flip ?? (startRot.y !== endRot.y),
+    });
+
+    const s = this._flight_sample;
+    sample_card_flight(flight, 0, s);
+    c.position.set(s.x, s.y, s.z);
+    c.rotation.set(s.rx, s.ry, s.rz);
+    c.scale.set(s.sx, s.sy, s.sz);
+    if (useShadow) {
+      useShadow.position.set(s.x, CENTER_RING_Y + 0.03, s.z);
+      useShadow.scale.setScalar(s.shScale);
+      useShadow.material.opacity = s.shAlpha;
+    }
+
+    if (opts.punchDeck) this.punch_deck();
+
+    const finish = () => {
       this.scene.remove(c);
+      if (useShadow) {
+        this.scene.remove(useShadow);
+        useShadow.visible = false;
+      }
+      c.scale.setScalar(1);
       if (this._fly_pool.length < 32) this._fly_pool.push(c);
-      else dispose_deep(c);
+      else {
+        if (c.userData.shadow) {
+          c.userData.shadow.material.dispose();
+          c.userData.shadow = null;
+        }
+        dispose_deep(c);
+      }
       this.flying--;
+      if (opts.punchDiscard) this.punch_discard(kind === 'play_heavy');
+      if (opts.punchSeat) this.punch_seat(opts.punchSeat);
       on_done?.();
     };
-    this._tween(c, c.position, { x: (from.x + to.x) / 2, y: peak, z: (from.z + to.z) / 2 }, 0.22, Easing.outQuad, () => {
-      this._tween(c, c.position, { x: to.x, y: to.y, z: to.z }, 0.22, Easing.inQuad, done);
-    });
-    this._tween(c, c.rotation, { x: -Math.PI / 2, y: 0, z: (Math.random() - 0.5) * 0.4 }, 0.44, Easing.outCubic);
+
+    this._flights.push({ mesh: c, shadow: useShadow, flight, t: 0, done: finish });
+  }
+
+  _tick_flights(dt) {
+    const s = this._flight_sample;
+    for (let i = this._flights.length - 1; i >= 0; i--) {
+      const fl = this._flights[i];
+      fl.t += dt;
+      const p = Math.min(1, fl.t / fl.flight.dur);
+      sample_card_flight(fl.flight, p, s);
+      const m = fl.mesh;
+      m.position.set(s.x, s.y, s.z);
+      m.rotation.set(s.rx, s.ry, s.rz);
+      m.scale.set(s.sx, s.sy, s.sz);
+      const sh = fl.shadow;
+      if (sh) {
+        sh.position.set(s.x, CENTER_RING_Y + 0.03, s.z);
+        sh.rotation.z = s.rz;
+        sh.scale.setScalar(s.shScale);
+        sh.material.opacity = s.shAlpha;
+      }
+      if (p >= 1) {
+        this._flights.splice(i, 1);
+        fl.done();
+      }
+    }
   }
 
   /** Igual que `fly`, pero devolviendo una promesa para la cola de eventos. */
-  fly_async(from, to, card, face_up) {
-    return new Promise((res) => this.fly(from, to, card, face_up, res));
+  fly_async(from, to, card, face_up, opts) {
+    return new Promise((res) => this.fly(from, to, card, face_up, res, opts));
   }
 
   deck_top_position() {
@@ -1756,29 +1933,87 @@ export class World3D {
     return new THREE.Vector3(DISCARD_X, this.discard_land_y(), 0);
   }
 
-  /** Reparto inicial: una carta por jugador y vuelta, como en una mesa real. */
+  /** Reparto inicial: una carta por jugador y vuelta, con salida ágil del mazo. */
   async animate_deal(player_count, per) {
     const from = this.deck_top_position();
     for (let r = 0; r < per; r++) {
       for (let p = 0; p < player_count; p++) {
         const to = this.seat_world_position(p, 0.2);
-        this.fly(from, to, new CardData(CardColor.WILD, 6, -1, 'd'), false);
-        await wait(0.045);
+        const slot = this.slot_of(p);
+        this.fly(from, to, new CardData(CardColor.WILD, 6, -1, 'd'), false, undefined, {
+          kind: 'deal',
+          startRot: { x: -Math.PI / 2, y: Math.PI, z: 0 },
+          endRot: { x: -Math.PI / 2, y: Math.PI, z: ((p + r * 0.37) % 1 - 0.5) * 0.38 },
+          flip: false,
+          punchDeck: true,
+          punchSeat: slot > 0 ? slot : 0,
+        });
+        await wait(0.05);
       }
     }
     while (this.flying > 0) await wait(0.04);
   }
 
-  /** Una carta jugada sube en arco y aterriza boca arriba en el descarte. */
-  animate_play(card_dict, from) {
+  /** Una carta jugada sale en arco con alabeo y aterriza con derrape suave en el descarte. */
+  animate_play(card_dict, from, opts = {}) {
     const card = CardData.from_dict(card_dict);
     const origin = from || this.hand.position.clone();
-    return this.fly_async(origin, this.discard_position(), card, true);
+    const target = this.discard_position();
+    const ddx = target.x - origin.x;
+    const ddz = target.z - origin.z;
+    const dlen = Math.hypot(ddx, ddz) || 1;
+    this._last_play_dir.dx = ddx / dlen;
+    this._last_play_dir.dz = ddz / dlen;
+    this._last_play_dir.active = true;
+
+    const opening = !!opts.opening;
+    const fromSelf = !!opts.fromSelf;
+    const heavy = !opening && (
+      card.draw_value >= 2
+      || card.is_wild
+      || card.type === CardType.DISCARD_ALL
+      || card.type === CardType.SKIP_EVERYONE
+      || card.type === CardType.WILD_COLOR_ROULETTE
+    );
+    const idx = Math.min(MAX_DISCARD_SHOWN - 1, this.discard.children.length);
+    const endYaw = (((idx * 2654435761) % 1000) / 1000 - 0.5) * 0.5;
+    const startRot = opts.startRot || (
+      opening
+        ? { x: -Math.PI / 2, y: Math.PI, z: 0 }
+        : fromSelf
+          ? { x: this.hand.rotation.x, y: 0, z: 0 }
+          : { x: -0.7, y: Math.PI, z: 0 }
+    );
+    return this.fly_async(origin, target, card, true, {
+      kind: opening ? 'flip_open' : (heavy ? 'play_heavy' : 'play'),
+      startRot,
+      endRot: { x: -Math.PI / 2, y: 0, z: endYaw },
+      flip: !fromSelf,
+      punchDeck: opening,
+      punchDiscard: true,
+    });
   }
 
-  /** Una carta robada va del mazo a su dueño; solo la mía enseña la cara. */
-  animate_draw(to, card) {
-    return this.fly_async(this.deck_top_position(), to, card || new CardData(CardColor.WILD, 6, -1, 'r'), !!card);
+  /** Una carta robada sale del mazo con curva; la mía se voltea en el aire para revelarse. */
+  animate_draw(to, card, player = -1) {
+    const mine = !!card;
+    const slot = !mine && player >= 0 ? this.slot_of(player) : 0;
+    return this.fly_async(
+      this.deck_top_position(),
+      to,
+      card || new CardData(CardColor.WILD, 6, -1, 'r'),
+      mine,
+      {
+        kind: mine ? 'draw_self' : 'draw_other',
+        startRot: { x: -Math.PI / 2, y: Math.PI, z: 0 },
+        endRot: mine
+          ? { x: this.hand.rotation.x, y: 0, z: 0 }
+          : { x: -Math.PI / 2, y: Math.PI, z: (Math.random() - 0.5) * 0.35 },
+        flip: mine,
+        punchDeck: true,
+        punchSeat: slot > 0 ? slot : 0,
+      },
+    );
   }
 
   /** Chispas de colores en un punto del mundo (con pool de geometria para evitar GC). */
@@ -2093,8 +2328,8 @@ export class World3D {
     // Mantiene su capa (base_order), profundidad (b.z) y ángulo (base_rz):
     // solo se levanta hacia arriba sin ponerse por encima de las vecinas.
     this._order(hit, hit.userData.base_order);
-    this._tween(hit, hit.position, { x: b.x, y: pose.y, z: pose.z }, 0.14, Easing.outCubic);
-    this._tween(hit, hit.rotation, { x: 0, y: 0, z: hit.userData.base_rz }, 0.14, Easing.outCubic);
+    this._tween(hit, hit.position, { x: b.x, y: pose.y, z: pose.z }, 0.17, Easing.outBack);
+    this._tween(hit, hit.rotation, { x: 0, y: 0, z: hit.userData.base_rz }, 0.15, Easing.outCubic);
     this._tween(hit, hit.scale, { x: pose.scale, y: pose.scale, z: pose.scale }, 0.14, Easing.outCubic);
   }
 
@@ -2285,6 +2520,7 @@ export class World3D {
     if (this.context_lost) return;
     const now = performance.now();
     this._tick_tweens(dt);
+    this._tick_flights(dt);
     this._tick_bursts(dt);
 
     if (this.dome && this.dome.visible) this.dome.rotation.y += dt * 0.035;

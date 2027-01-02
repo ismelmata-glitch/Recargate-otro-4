@@ -4,6 +4,7 @@ import { SCENARIOS, DEFAULT_SCENARIO, get_scenario, is_planet } from '../src/sce
 import { CARD_STYLES, DEFAULT_CARD_STYLE, get_card_style, set_card_style, active_highlight, FACE_HEX, FACE_NAMES } from '../src/card_styles/index.js';
 import { CardColor } from '../src/card_data.js';
 import { hand_card_slot, hand_hover_pose, hand_z_step, pick_fan_slot, is_touch_drag_up } from '../src/hand_layout.js';
+import { FLIGHT_PRESETS, create_card_flight, sample_card_flight } from '../src/card_motion.js';
 
 test('escenarios modulares registrados sin duplicados ni fugas de arranque', () => {
   assert.equal(SCENARIOS.length, 32);
@@ -118,4 +119,56 @@ test('selección táctil por abanico en reposo e intención de arrastre vertical
   assert.equal(is_touch_drag_up(6, 48), true);
   assert.equal(is_touch_drag_up(-15, 60), true);
 });
+
+test('cinemática orgánica de vuelo de cartas: curva suave, giro, elasticidad y aterrizaje exacto', () => {
+  const from = { x: -1.05, y: 0.3, z: 0 };
+  const to = { x: 1.05, y: 0.1, z: 4.5 };
+  const out = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, shScale: 1, shAlpha: 0 };
+
+  for (const kind of Object.keys(FLIGHT_PRESETS)) {
+    const flip = kind === 'draw_self' || kind === 'flip_open' || kind === 'play' || kind === 'play_heavy';
+    const f = create_card_flight({
+      kind,
+      from,
+      to,
+      startRot: { x: -Math.PI / 2, y: Math.PI, z: 0 },
+      endRot: { x: -Math.PI / 2, y: flip ? 0 : Math.PI, z: 0.15 },
+      seed: 0.82,
+      flip,
+    });
+
+    sample_card_flight(f, 0, out);
+    assert.ok(Math.abs(out.x - from.x) < 1e-6 && Math.abs(out.y - from.y) < 1e-6 && Math.abs(out.z - from.z) < 1e-6);
+    assert.ok(Math.abs(out.sx - 1) < 1e-6 && Math.abs(out.sy - 1) < 1e-6);
+
+    sample_card_flight(f, 0.5, out);
+    assert.ok(out.y > Math.max(from.y, to.y) + 0.5, `${kind} debe elevarse en arco`);
+    assert.ok(out.sy > 1.01, `${kind} debe mostrar leve elasticidad aerodinámica en el aire`);
+    assert.ok(out.shScale > 0.5 && out.shScale < 1.1, `${kind} escala de sombra en rango válido`);
+    assert.ok(out.shAlpha > 0.05 && out.shAlpha < 0.4, `${kind} opacidad de sombra en rango válido`);
+    assert.ok(Number.isFinite(out.rx) && Number.isFinite(out.ry) && Number.isFinite(out.rz));
+    if (flip) {
+      assert.ok(out.ry > 0.2 && out.ry < Math.PI - 0.2, `${kind} debe voltear a mitad del vuelo (${out.ry})`);
+    }
+
+    sample_card_flight(f, 1, out);
+    assert.ok(Math.abs(out.x - to.x) < 1e-6 && Math.abs(out.y - to.y) < 1e-6 && Math.abs(out.z - to.z) < 1e-6);
+    assert.ok(Math.abs(out.rx - (-Math.PI / 2)) < 1e-6);
+    assert.ok(Math.abs(out.ry - (flip ? 0 : Math.PI)) < 1e-6);
+    assert.ok(Math.abs(out.rz - 0.15) < 1e-6);
+    assert.ok(Math.abs(out.sx - 1) < 1e-6 && Math.abs(out.sy - 1) < 1e-6);
+  }
+
+  // Continuidad de velocidad en la cima del arco (sin quiebre rígido en t=0.5).
+  const arc = create_card_flight({ kind: 'play', from, to, seed: 0.2, flip: true });
+  const a = { ...out }, b = { ...out }, c = { ...out };
+  sample_card_flight(arc, 0.48, a);
+  sample_card_flight(arc, 0.5, b);
+  sample_card_flight(arc, 0.52, c);
+  const dx1 = b.x - a.x, dx2 = c.x - b.x;
+  const dy1 = b.y - a.y, dy2 = c.y - b.y;
+  assert.ok(Math.abs(dx2 - dx1) < 0.08, 'Movimiento horizontal suave sin quiebre en la cima');
+  assert.ok(Math.abs(dy2 - dy1) < 0.08, 'Movimiento vertical suave sin quiebre en la cima');
+});
+
 
