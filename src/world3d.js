@@ -17,7 +17,7 @@ import {
   SCENARIOS, DEFAULT_SCENARIO, get_scenario, build_scenario,
   make_sky_tex, PLANET_R, TABLE_TOP_Y,
 } from './scenarios/index.js';
-import { hand_card_slot, hand_hover_pose } from './hand_layout.js';
+import { hand_card_slot, hand_hover_pose, pick_fan_slot } from './hand_layout.js';
 import {
   SEAT_LAYOUTS, SLOT,
   default_opp_scale, opp_fan_spread, seat_fan_pose,
@@ -111,7 +111,7 @@ function face_geo(shape, width, height) {
 }
 
 const CORE_SHAPE = rounded_shape(CARD_W, CARD_H, CARD_R);
-const CORE_GEO = new THREE.ExtrudeGeometry(CORE_SHAPE, { depth: CORE_DEPTH, bevelEnabled: false, curveSegments: 6 });
+const CORE_GEO = new THREE.ExtrudeGeometry(CORE_SHAPE, { depth: CORE_DEPTH, bevelEnabled: false, curveSegments: 4 });
 CORE_GEO.translate(0, 0, -CORE_DEPTH / 2);
 const FACE_W = CARD_W - 0.012;
 const FACE_H = CARD_H - 0.012;
@@ -390,7 +390,7 @@ function detect_software_gl() {
 }
 
 export class World3D {
-  constructor(container) {
+  constructor(container, opts = {}) {
     this.container = container;
     this.scene = new THREE.Scene();
     this.isSoftwareGl = detect_software_gl();
@@ -458,15 +458,26 @@ export class World3D {
     this.my_turn = false;
     this.hovered = null;
     this.hover_enabled = false;
+    this.hover_source = 'mouse';
+    this.touch_scrubbing = false;
     this.direction = 1;
 
+    const initialScenario = opts.scenario || DEFAULT_SCENARIO;
+    const initialStyle = opts.cardStyle || DEFAULT_CARD_STYLE;
+    const appliedStyle = apply_card_style(initialStyle);
+    this.card_style = appliedStyle.id;
+    this.highlight_cfg = active_highlight();
+    BACK_MAT.map = back_texture(); BACK_MAT.needsUpdate = true;
+    const ht = highlight_texture();
+    HL_PULSE_MAT.map = ht; HL_PULSE_MAT.needsUpdate = true;
+    HL_HOVER_MAT.map = ht; HL_HOVER_MAT.needsUpdate = true;
     this._lights();
     this._planet();
     this._center();
     this._deck();
     this._hands();
     this.resize();
-    this.set_scenario(DEFAULT_SCENARIO);
+    this.set_scenario(initialScenario);
     prewarm_card_textures();
     if (!this.isSoftwareGl) this.renderer.compile(this.scene, this.camera);
   }
@@ -1039,7 +1050,6 @@ export class World3D {
     this.highlight_cfg = active_highlight();
 
     try {
-      prewarm_card_textures();
       const bt = back_texture();
       if (BACK_MAT.map !== bt) { BACK_MAT.map = bt; BACK_MAT.needsUpdate = true; }
       const ht = highlight_texture();
@@ -1052,6 +1062,7 @@ export class World3D {
           if (mat.map !== ft) { mat.map = ft; mat.needsUpdate = true; }
         }
       }
+      prewarm_card_textures();
     } catch (err) {
       console.warn('Error al actualizar texturas de cartas en set_card_style:', err);
     }
@@ -1063,8 +1074,12 @@ export class World3D {
       const showHl = !!(this.my_turn && m.userData.playable);
       const restY = slot.y + (showHl ? this.highlight_cfg.lift : 0);
       m.userData.base.set(slot.x, restY, slot.z);
+      m.userData.base_rz = slot.rz;
       if (this.hovered !== m && (!this.dragging || this.dragging.mesh !== m)) {
-        m.position.y = restY;
+        m.position.set(slot.x, restY, slot.z);
+        m.rotation.set(0, 0, slot.rz);
+        m.scale.setScalar(1);
+        this._order(m, m.userData.base_order);
       }
     }
 
@@ -1556,11 +1571,20 @@ export class World3D {
     for (let i = 0; i < this.hand_meshes.length; i++) {
       this._hand_fronts.push(this.hand_meshes[i].userData.front);
     }
+    const prevHoverId = this.hovered?.userData?.card?.id ?? null;
     this.hovered = null;
     this.fit_hand();
+    if (this.hover_source === 'touch' && !this.touch_scrubbing) {
+      if (this.hover_enabled && prevHoverId !== null) {
+        const keep = this.hand_meshes.find((m) => m.userData.card.id === prevHoverId);
+        if (keep) this._lift_card(keep);
+        else this.clear_hover();
+      }
+      return;
+    }
     // El puntero no se ha movido, pero la mano si: hay que volver a levantar
     // la carta que tenga debajo, o el realce se perderia en cada redibujado.
-    this.update_hover();
+    this.update_hover(this.touch_scrubbing);
   }
 
   /**
@@ -1883,13 +1907,62 @@ export class World3D {
     return this.raycaster.intersectObjects(objects, recursive);
   }
 
-  /** Qué carta de la mano está bajo el puntero, si hay alguna. */
-  hand_hit() {
+  /** Qué carta de la mano está bajo el puntero (malla o null). */
+  hand_mesh_hit() {
     if (!this._hand_fronts.length) return null;
     const hits = this._pick(this._hand_fronts, false);
     if (!hits.length) return null;
-    const m = hits[0].object.userData.cardGroup;
+    return hits[0].object.userData.cardGroup || null;
+  }
+
+  /** Qué carta de la mano está bajo el puntero, si hay alguna. */
+  hand_hit() {
+    const m = this.hand_mesh_hit();
     return m ? m.userData.card : null;
+  }
+
+  /**
+   * Elige la carta bajo el puntero usando los rectángulos proyectados en reposo.
+   * Evita saltos o parpadeos al deslizar el dedo sobre el abanico táctil.
+   */
+  pick_hand_rest_mesh() {
+    const n = this.hand_meshes.length;
+    if (!n) return null;
+    const r = this.rect || this.canvas.getBoundingClientRect();
+    const px = (this.ndc.x * 0.5 + 0.5) * r.width;
+    const py = (-this.ndc.y * 0.5 + 0.5) * r.height;
+    this.hand.updateMatrixWorld(true);
+    const rects = new Array(n);
+    const hw = CARD_W / 2;
+    const hh = CARD_H / 2;
+    for (let i = 0; i < n; i++) {
+      const m = this.hand_meshes[i];
+      const b = m.userData.base;
+      const rz = m.userData.base_rz || 0;
+      const c = Math.cos(rz);
+      const s = Math.sin(rz);
+      let left = Infinity;
+      let right = -Infinity;
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (const dx of [-hw, hw]) {
+        for (const dy of [-hh, hh]) {
+          _v3.set(
+            b.x + dx * c - dy * s,
+            b.y + dx * s + dy * c,
+            b.z,
+          ).applyMatrix4(this.hand.matrixWorld);
+          const sp = this._screen_of(_v3);
+          if (sp.x < left) left = sp.x;
+          if (sp.x > right) right = sp.x;
+          if (sp.y < top) top = sp.y;
+          if (sp.y > bottom) bottom = sp.y;
+        }
+      }
+      rects[i] = { left, right, top, bottom };
+    }
+    const idx = pick_fan_slot(rects, px, py);
+    return idx >= 0 ? this.hand_meshes[idx] : null;
   }
 
   deck_hit() {
@@ -1906,11 +1979,11 @@ export class World3D {
    * desde ahi la carta se mueve en coordenadas de mundo, sin pelearse con la
    * inclinacion del abanico. Al soltarla vuelve a la mano del mismo modo.
    */
-  grab() {
+  grab(targetMesh = null) {
     if (this.dragging || !this._hand_fronts.length) return null;
-    const hits = this._pick(this._hand_fronts, false);
-    if (!hits.length) return null;
-    const m = hits[0].object.userData.cardGroup;
+    const m = targetMesh && this.hand_meshes.includes(targetMesh)
+      ? targetMesh
+      : this.hand_mesh_hit();
     if (!m) return null;
     if (this.hovered) {
       const h = this.hovered;
@@ -1974,6 +2047,7 @@ export class World3D {
   return_card(mesh, inmediato = false) {
     if (!mesh || !mesh.userData) return;
     if (!this.hand_meshes.includes(mesh)) return;
+    if (this.hovered === mesh) this.hovered = null;
     const b = mesh.userData.base;
     if (!b) return;
     this._kill(mesh);
@@ -1995,21 +2069,70 @@ export class World3D {
     this._tween(mesh, mesh.scale, { x: 1, y: 1, z: 1 }, 0.22, Easing.outCubic);
   }
 
-  /** Activa o desactiva el realce al pasar el raton (desactivado en tactil). */
+  _lower_card(h) {
+    if (!h || !h.userData) return;
+    if (h.userData.hl) h.userData.hl.material = HL_PULSE_MAT;
+    this._kill(h);
+    this._order(h, h.userData.base_order);
+    const b = h.userData.base;
+    if (b) {
+      this._tween(h, h.position, { x: b.x, y: b.y, z: b.z }, 0.16, Easing.outCubic);
+      this._tween(h, h.rotation, { x: 0, y: 0, z: h.userData.base_rz }, 0.16, Easing.outCubic);
+      this._tween(h, h.scale, { x: 1, y: 1, z: 1 }, 0.15, Easing.outCubic);
+    }
+  }
+
+  _lift_card(hit) {
+    if (!hit || !hit.userData || !hit.userData.base) return;
+    if (this.hovered && this.hovered !== hit) this._lower_card(this.hovered);
+    this.hovered = hit;
+    if (hit.userData.hl) hit.userData.hl.material = HL_HOVER_MAT;
+    this._kill(hit);
+    const b = hit.userData.base;
+    const pose = hand_hover_pose(b, this.hand_meshes.length);
+    // Mantiene su capa (base_order), profundidad (b.z) y ángulo (base_rz):
+    // solo se levanta hacia arriba sin ponerse por encima de las vecinas.
+    this._order(hit, hit.userData.base_order);
+    this._tween(hit, hit.position, { x: b.x, y: pose.y, z: pose.z }, 0.14, Easing.outCubic);
+    this._tween(hit, hit.rotation, { x: 0, y: 0, z: hit.userData.base_rz }, 0.14, Easing.outCubic);
+    this._tween(hit, hit.scale, { x: pose.scale, y: pose.scale, z: pose.scale }, 0.14, Easing.outCubic);
+  }
+
+  set_hover_source(src) {
+    this.hover_source = src === 'touch' ? 'touch' : 'mouse';
+  }
+
+  set_touch_scrubbing(on) {
+    this.touch_scrubbing = !!on;
+  }
+
+  hover_mesh(mesh) {
+    if (this.dragging) return false;
+    if (mesh === this.hovered) return false;
+    if (!mesh) {
+      if (this.hovered) {
+        this._lower_card(this.hovered);
+        this.hovered = null;
+        return true;
+      }
+      return false;
+    }
+    this._lift_card(mesh);
+    return true;
+  }
+
+  clear_hover() {
+    this.touch_scrubbing = false;
+    this.set_hover_enabled(false);
+  }
+
+  /** Activa o desactiva el realce al pasar el raton o explorar en tactil. */
   set_hover_enabled(on) {
     this.hover_enabled = !!on;
     if (!this.hover_enabled && this.hovered) {
       const h = this.hovered;
       this.hovered = null;
-      if (h.userData.hl) h.userData.hl.material = HL_PULSE_MAT;
-      this._kill(h);
-      this._order(h, h.userData.base_order);
-      const b = h.userData.base;
-      if (b) {
-        this._tween(h, h.position, { x: b.x, y: b.y, z: b.z }, 0.16, Easing.outCubic);
-        this._tween(h, h.rotation, { x: 0, y: 0, z: h.userData.base_rz }, 0.16, Easing.outCubic);
-        this._tween(h, h.scale, { x: 1, y: 1, z: 1 }, 0.15, Easing.outCubic);
-      }
+      this._lower_card(h);
     }
   }
 
@@ -2021,44 +2144,24 @@ export class World3D {
   }
 
   /** Levanta la carta señalada y devuelve la anterior a su sitio. */
-  update_hover() {
+  update_hover(by_slot = false) {
     if (this.dragging) return false;
     if (!this.hover_enabled) {
       if (this.hovered) this.set_hover_enabled(false);
       return false;
     }
-    const hits = this._hand_fronts.length ? this._pick(this._hand_fronts, false) : [];
-    let hit = null;
-    if (hits.length) hit = hits[0].object.userData.cardGroup || null;
-    if (hit === this.hovered) return false;
-    if (this.hovered) {
-      const h = this.hovered;
-      if (h.userData.hl) h.userData.hl.material = HL_PULSE_MAT;
-      this._kill(h);
-      this._order(h, h.userData.base_order);
-      const b = h.userData.base;
-      this._tween(h, h.position, { x: b.x, y: b.y, z: b.z }, 0.16, Easing.outCubic);
-      this._tween(h, h.rotation, { x: 0, y: 0, z: h.userData.base_rz }, 0.16, Easing.outCubic);
-      this._tween(h, h.scale, { x: 1, y: 1, z: 1 }, 0.15, Easing.outCubic);
-    }
-    this.hovered = hit;
-    if (hit) {
-      if (hit.userData.hl) hit.userData.hl.material = HL_HOVER_MAT;
-      this._kill(hit);
-      const b = hit.userData.base;
-      const pose = hand_hover_pose(b, this.hand_meshes.length);
-      this._order(hit, 500);
-      this._tween(hit, hit.position, { y: pose.y, z: pose.z }, 0.14, Easing.outCubic);
-      this._tween(hit, hit.rotation, { x: 0, y: 0, z: 0 }, 0.14, Easing.outCubic);
-      this._tween(hit, hit.scale, { x: pose.scale, y: pose.scale, z: pose.scale }, 0.14, Easing.outCubic);
-    }
-    return true;
+    const hit = by_slot ? this.pick_hand_rest_mesh() : this.hand_mesh_hit();
+    return this.hover_mesh(hit);
   }
 
   /** Sacudida lateral de una carta que no se puede jugar. */
   reject(card_id) {
     const m = this.hand_meshes.find((x) => x.userData.card.id === card_id);
     if (!m || !m.userData.base) return;
+    if (this.hovered === m) {
+      this.hovered = null;
+      if (m.userData.hl) m.userData.hl.material = HL_PULSE_MAT;
+    }
     this._kill(m);
     const b = m.userData.base;
     this._order(m, m.userData.base_order);
@@ -2215,18 +2318,22 @@ export class World3D {
       this.holo_head.position.y = 1.2 + Math.sin(t * 3.1) * 0.09;
       this.holo_head.lookAt(this.camera.position);
       this.holo_echo.position.x = Math.sin(t * 7.5) * 0.025;
-      const sp = this.holo_sparks.geometry.attributes.position.array;
-      for (let i = 0; i < this.holo_spark_seeds.length; i++) {
-        const sd = this.holo_spark_seeds[i];
-        let y = sp[i * 3 + 1] + dt * sd.speed;
-        if (y > SKIP_HEIGHT) y -= SKIP_HEIGHT;
-        const ang = sd.a + t * 0.55;
-        const rr = sd.r * (0.78 + (y / SKIP_HEIGHT) * 0.42);
-        sp[i * 3] = Math.cos(ang) * rr;
-        sp[i * 3 + 1] = y;
-        sp[i * 3 + 2] = Math.sin(ang) * rr;
+      if (now - (this._last_holo_ms || 0) >= 32) {
+        const hdt = Math.min(0.1, (now - (this._last_holo_ms || now - 32)) * 0.001);
+        this._last_holo_ms = now;
+        const sp = this.holo_sparks.geometry.attributes.position.array;
+        for (let i = 0; i < this.holo_spark_seeds.length; i++) {
+          const sd = this.holo_spark_seeds[i];
+          let y = sp[i * 3 + 1] + hdt * sd.speed;
+          if (y > SKIP_HEIGHT) y -= SKIP_HEIGHT;
+          const ang = sd.a + t * 0.55;
+          const rr = sd.r * (0.78 + (y / SKIP_HEIGHT) * 0.42);
+          sp[i * 3] = Math.cos(ang) * rr;
+          sp[i * 3 + 1] = y;
+          sp[i * 3 + 2] = Math.sin(ang) * rr;
+        }
+        this.holo_sparks.geometry.attributes.position.needsUpdate = true;
       }
-      this.holo_sparks.geometry.attributes.position.needsUpdate = true;
     }
 
     if (this.aurora.visible) {
@@ -2287,17 +2394,19 @@ export class World3D {
     const lx = this.base_look.x + this.parallax.x * 0.72 * s;
     const ly = this.base_look.y - this.parallax.y * 0.34 * s;
 
+    const lerpK = 1 - Math.exp(-3.8 * dt);
     const before = this.cam_pos.x + this.cam_pos.y + this.cam_pos.z + this.cam_look.x + this.cam_look.y;
-    this.cam_pos.x += (tx - this.cam_pos.x) * 0.06;
-    this.cam_pos.y += (ty - this.cam_pos.y) * 0.06;
-    this.cam_pos.z += (tz - this.cam_pos.z) * 0.06;
-    this.cam_look.x += (lx - this.cam_look.x) * 0.06;
-    this.cam_look.y += (ly - this.cam_look.y) * 0.06;
+    this.cam_pos.x += (tx - this.cam_pos.x) * lerpK;
+    this.cam_pos.y += (ty - this.cam_pos.y) * lerpK;
+    this.cam_pos.z += (tz - this.cam_pos.z) * lerpK;
+    this.cam_look.x += (lx - this.cam_look.x) * lerpK;
+    this.cam_look.y += (ly - this.cam_look.y) * lerpK;
     const after = this.cam_pos.x + this.cam_pos.y + this.cam_pos.z + this.cam_look.x + this.cam_look.y;
-    if (Math.abs(after - before) > 0.0002) this.camera_moved = true;
-
-    this.camera.position.set(this.cam_pos.x + sx, this.cam_pos.y + sy, this.cam_pos.z);
-    this.camera.lookAt(this.cam_look);
+    if (Math.abs(after - before) > 0.0002 || sx !== 0 || sy !== 0) {
+      this.camera_moved = true;
+      this.camera.position.set(this.cam_pos.x + sx, this.cam_pos.y + sy, this.cam_pos.z);
+      this.camera.lookAt(this.cam_look);
+    }
     this.renderer.render(this.scene, this.camera);
   }
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SCENARIOS, DEFAULT_SCENARIO, get_scenario, is_planet } from '../src/scenarios/index.js';
 import { CARD_STYLES, DEFAULT_CARD_STYLE, get_card_style, set_card_style, active_highlight, FACE_HEX, FACE_NAMES } from '../src/card_styles/index.js';
 import { CardColor } from '../src/card_data.js';
-import { hand_card_slot, hand_hover_pose, hand_z_step } from '../src/hand_layout.js';
+import { hand_card_slot, hand_hover_pose, hand_z_step, pick_fan_slot, is_touch_drag_up } from '../src/hand_layout.js';
 
 test('escenarios modulares registrados sin duplicados ni fugas de arranque', () => {
   assert.equal(SCENARIOS.length, 32);
@@ -70,24 +70,52 @@ test('estilos de cartas por escenario mas especiales registrados y conmutables',
   assert.deepEqual([...FACE_NAMES], ['Rojo', 'Azul', 'Verde', 'Amarillo']);
 });
 
-test('abanico de mano centrado y distancia de realce estable con pocas o muchas cartas', () => {
+test('abanico de mano centrado y realce en su propio lugar sin saltar al frente', () => {
   for (const n of [1, 3, 5, 7, 15, 25, 35]) {
     const step = hand_z_step(n);
     assert.ok(step >= 0.022, `Z step demasiado fino para ${n} cartas: ${step}`);
-    let maxZ = -Infinity;
     for (let i = 0; i < n; i++) {
       const slot = hand_card_slot(i, n);
-      maxZ = Math.max(maxZ, slot.z);
       const pose = hand_hover_pose(slot, n);
-      assert.ok(pose.z > slot.z + 0.5, `La carta ${i}/${n} debe quedar delante del frente`);
-      assert.ok(pose.z <= 1.15, `El realce en ${n} cartas se aleja demasiado en Z (${pose.z})`);
+      assert.equal(pose.z, slot.z, `La carta ${i}/${n} debe mantener su profundidad en Z`);
+      assert.equal(pose.scale, 1, `La carta ${i}/${n} no debe agrandarse al levantarse`);
+      assert.ok(pose.y > slot.y, `La carta ${i}/${n} debe levantarse en Y`);
     }
     const frontSlot = hand_card_slot(n - 1, n);
     const backSlot = hand_card_slot(0, n);
     assert.ok(Math.abs(frontSlot.z + backSlot.z) < 1e-9, `El abanico en ${n} debe quedar centrado en Z`);
     const hoverFirst = hand_hover_pose(backSlot, n);
     const hoverLast = hand_hover_pose(frontSlot, n);
-    assert.ok(hoverFirst.z > maxZ + 0.5);
-    assert.equal(hoverFirst.z, hoverLast.z);
+    assert.equal(hoverFirst.z, backSlot.z);
+    assert.equal(hoverLast.z, frontSlot.z);
   }
 });
+
+test('selección táctil por abanico en reposo e intención de arrastre vertical', () => {
+  const rects = [
+    { left: 40, right: 120, top: 600, bottom: 720 },
+    { left: 75, right: 155, top: 595, bottom: 715 },
+    { left: 110, right: 190, top: 595, bottom: 715 },
+    { left: 145, right: 225, top: 600, bottom: 720 },
+  ];
+  assert.equal(pick_fan_slot([], 100, 650), -1);
+  // Recorre cada franja visible de izquierda a derecha sin saltar cartas.
+  assert.equal(pick_fan_slot(rects, 50, 650), 0);
+  assert.equal(pick_fan_slot(rects, 90, 650), 1);
+  assert.equal(pick_fan_slot(rects, 125, 650), 2);
+  assert.equal(pick_fan_slot(rects, 180, 650), 3);
+  assert.equal(pick_fan_slot(rects, 232, 650), 3);
+  assert.equal(pick_fan_slot(rects, 32, 650), 0);
+  // Fuera de la banda vertical o demasiado lejos en horizontal se deselecciona.
+  assert.equal(pick_fan_slot(rects, 125, 500), -1);
+  assert.equal(pick_fan_slot(rects, 125, 800), -1);
+  assert.equal(pick_fan_slot(rects, 300, 650), -1);
+
+  // Explorar de lado nunca dispara arrastre de jugada; tirar claro hacia arriba sí.
+  assert.equal(is_touch_drag_up(60, 10), false);
+  assert.equal(is_touch_drag_up(40, 35), false);
+  assert.equal(is_touch_drag_up(0, -40), false);
+  assert.equal(is_touch_drag_up(6, 48), true);
+  assert.equal(is_touch_drag_up(-15, 60), true);
+});
+

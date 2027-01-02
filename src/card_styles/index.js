@@ -179,33 +179,50 @@ export function highlight_texture() {
   return t;
 }
 
+let _prewarm_gen = 0;
+
 /**
- * Pre-genera todas las texturas de caras y dorso para evitar micro-tirones durante el juego.
- * Mantiene la máxima resolución y calidad visual cargándolas de antemano.
+ * Pre-genera dorso y resaltado al instante y las caras de forma progresiva
+ * en ratos libres del navegador para no congelar el arranque ni el cambio de estilo.
  */
 export function prewarm_card_textures() {
+  const gen = ++_prewarm_gen;
+  const styleId = activeStyle.id;
   back_texture();
   highlight_texture();
+  const pending = [];
   const colors = [CardColor.RED, CardColor.BLUE, CardColor.GREEN, CardColor.YELLOW];
   for (const col of colors) {
-    for (let v = 0; v <= 9; v++) {
-      front_texture(new CardData(col, CardType.NUMBER, v, 'pre'));
-    }
+    for (let v = 0; v <= 9; v++) pending.push(new CardData(col, CardType.NUMBER, v, 'pre'));
     for (const t of [CardType.SKIP, CardType.REVERSE, CardType.DRAW_TWO, CardType.DISCARD_ALL, CardType.SKIP_EVERYONE]) {
-      front_texture(new CardData(col, t, -1, 'pre'));
+      pending.push(new CardData(col, t, -1, 'pre'));
     }
   }
-  const wilds = [
+  for (const t of [
     CardType.WILD,
     CardType.WILD_DRAW_FOUR,
     CardType.WILD_DRAW_SIX,
     CardType.WILD_DRAW_TEN,
     CardType.WILD_REVERSE_DRAW_FOUR,
     CardType.WILD_COLOR_ROULETTE,
-  ];
-  for (const t of wilds) {
-    front_texture(new CardData(CardColor.WILD, t, -1, 'pre'));
+  ]) {
+    pending.push(new CardData(CardColor.WILD, t, -1, 'pre'));
   }
+
+  let idx = 0;
+  const step = () => {
+    if (gen !== _prewarm_gen || activeStyle.id !== styleId) return;
+    const end = Math.min(pending.length, idx + 4);
+    while (idx < end) {
+      front_texture(pending[idx++]);
+    }
+    if (idx < pending.length) {
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(step, { timeout: 250 });
+      else setTimeout(step, 16);
+    }
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(step, { timeout: 250 });
+  else if (typeof setTimeout === 'function') setTimeout(step, 16);
 }
 
 export { HL_PAD, HL_TEX_W, HL_TEX_H };

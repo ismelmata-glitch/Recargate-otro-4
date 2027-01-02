@@ -7,6 +7,7 @@ import { RuleSettings, DeckType, RULE_LABELS, PRESET_NO_MERCY, PRESET_CLASSIC } 
 import { GameSession, TURN_SECONDS, CHOICE_SECONDS } from './game_session.js';
 import { Phase, can_team_mode, team_of, partner_of } from './game_state.js';
 import { World3D } from './world3d.js';
+import { TOUCH_SCRUB_TOL, is_touch_drag_up } from './hand_layout.js';
 import { Hud } from './hud.js';
 import { AudioManager } from './audio_manager.js';
 import { NetworkManager, parse_room_code, invite_url, MAX_SEATS } from './network_manager.js';
@@ -18,7 +19,16 @@ const LOCAL = 0;            // asiento por defecto en partida local
 
 class Game {
   constructor() {
-    this.world = new World3D($('webgl-container'));
+    let guardado = 'tierra';
+    try {
+      const g = localStorage.getItem('uno3d_escenario');
+      if (g && g !== 'clasico') guardado = g;
+    } catch (err) { /* sin memoria */ }
+    let estilo = DEFAULT_CARD_STYLE;
+    try { estilo = localStorage.getItem('uno3d_estilo_cartas') || DEFAULT_CARD_STYLE; } catch (err) { /* sin memoria */ }
+    const initScenario = get_scenario(guardado).id;
+    const initStyle = get_card_style(estilo).id;
+    this.world = new World3D($('webgl-container'), { scenario: initScenario, cardStyle: initStyle });
     this.audio = new AudioManager();
     this.rules = RuleSettings.classic();
     this.session = null;
@@ -80,19 +90,9 @@ class Game {
       if (ori === 'portrait' || ori === 'landscape' || ori === 'auto') this.orientation = ori;
     } catch (err) { /* sin memoria */ }
     this.render_orientation();
-    // El escenario elegido la ultima vez, si el navegador lo recuerda.
-    let guardado = 'tierra';
-    try {
-      const g = localStorage.getItem('uno3d_escenario');
-      if (g && g !== 'clasico') guardado = g;
-    } catch (err) { /* sin memoria */ }
-    this.scenario = get_scenario(guardado).id;
-    this.world.set_scenario(this.scenario);
-    let estilo = DEFAULT_CARD_STYLE;
-    try { estilo = localStorage.getItem('uno3d_estilo_cartas') || DEFAULT_CARD_STYLE; } catch (err) { /* sin memoria */ }
-    this.local_card_style = get_card_style(estilo).id;
-    this.card_style = this.local_card_style;
-    this.world.set_card_style(this.card_style);
+    this.scenario = initScenario;
+    this.local_card_style = initStyle;
+    this.card_style = initStyle;
     let savedFps = false;
     try { savedFps = localStorage.getItem('uno3d_show_fps') === '1'; } catch (err) {}
     this.set_show_fps(savedFps, false);
@@ -859,6 +859,7 @@ class Game {
   on_pointer(e) {
     if (e.pointerType && e.pointerType !== 'mouse') return;
     if (this.world.dragging) return;
+    this.world.set_hover_source('mouse');
     this.world.set_hover_enabled(true);
     const r = this.world.rect || this.world.canvas.getBoundingClientRect();
     this.world.set_pointer(
@@ -867,7 +868,7 @@ class Game {
     );
     if (!this.session || this.draining) return;
     const now = performance.now();
-    if (now - (this._last_pointer_ray || 0) < 16) return;
+    if (now - (this._last_pointer_ray || 0) < 32) return;
     this._last_pointer_ray = now;
     if (this.world.update_hover()) this.audio.click();
     const sobre = this.world.hovered || this.world.deck_hit();
@@ -956,10 +957,18 @@ class Game {
    */
   bind_canvas() {
     const cv = this.world.canvas;
-    let modo = null;      // 'carta' mientras se arrastra una, 'camara' si no
-    let desde = null;     // donde empezo el gesto, para distinguir toque de arrastre
+    let modo = null;            // 'carta' arrastrando, 'explorar' tactil, 'camara' fondo
+    let desde = null;           // donde empezo el gesto, para distinguir toque de arrastre
     let movido = false;
-    let dedo = null;      // que puntero manda: los demas se ignoran
+    let dedo = null;            // que puntero manda: los demas se ignoran
+    let es_tactil = false;      // si el gesto actual viene de dedo/lapiz
+    let explorando_prev = null; // carta que ya estaba levantada al empezar el toque
+    let explorando_sel = false; // true si el toque empezo sobre la carta ya levantada
+    let ultimo_scrub = 0;
+
+    const capturar = (id) => {
+      try { cv.setPointerCapture?.(id); } catch (err) { /* puntero sintetico o ya suelto */ }
+    };
 
     const mover = (e, gira) => {
       const r = this.world.rect || cv.getBoundingClientRect();
@@ -980,8 +989,38 @@ class Game {
       dedo = e.pointerId;
       desde = { x: e.clientX, y: e.clientY };
       movido = false;
-      if (e.pointerType && e.pointerType !== 'mouse') this.world.set_hover_enabled(false);
+      es_tactil = !!(e.pointerType && e.pointerType !== 'mouse');
+      explorando_prev = null;
+      explorando_sel = false;
       mover(e, false);
+
+      if (es_tactil) {
+        if (this.session && !this.draining) {
+          const prev = this.world.hovered;
+          const hit = this.world.hand_mesh_hit() || this.world.pick_hand_rest_mesh();
+          if (hit) {
+            // En tactil el primer toque solo levanta la carta (o explora al
+            // deslizar con el dedo apoyado); no juega automaticamente.
+            modo = 'explorar';
+            explorando_prev = prev;
+            explorando_sel = !!(prev && hit === prev);
+            ultimo_scrub = performance.now();
+            this.world.set_hover_source('touch');
+            this.world.set_touch_scrubbing(true);
+            this.world.set_hover_enabled(true);
+            if (hit !== prev && this.world.hover_mesh(hit)) this.audio.click();
+            capturar(e.pointerId);
+            return;
+          }
+        }
+        this.world.clear_hover();
+        modo = 'camara';
+        this.world.set_parallax_hold(true);
+        capturar(e.pointerId);
+        return;
+      }
+
+      this.world.set_hover_source('mouse');
       if (this.session && !this.draining && this.world.grab()) {
         modo = 'carta';
         this.hud.set_drop_hint(true);
@@ -992,7 +1031,7 @@ class Game {
         modo = 'camara';
         this.world.set_parallax_hold(true);
       }
-      cv.setPointerCapture?.(e.pointerId);
+      capturar(e.pointerId);
     });
 
     // El resto del gesto se escucha en la ventana, no en el lienzo. En un
@@ -1001,8 +1040,36 @@ class Game {
     // el aire para siempre. En la ventana siempre llega.
     window.addEventListener('pointermove', (e) => {
       if (!modo || e.pointerId !== dedo) return;
-      const tol = e.pointerType === 'touch' ? 14 : 6;
-      if (desde && Math.hypot(e.clientX - desde.x, e.clientY - desde.y) > tol) movido = true;
+      const dx = e.clientX - desde.x;
+      const dy = desde.y - e.clientY;
+      if (modo === 'explorar') {
+        if (explorando_sel && explorando_prev && is_touch_drag_up(dx, dy)) {
+          // Arrastrar claramente hacia arriba una carta ya levantada la juega.
+          const objetivo = explorando_prev;
+          explorando_prev = null;
+          explorando_sel = false;
+          this.world.clear_hover();
+          mover(e, false);
+          if (this.world.grab(objetivo)) {
+            modo = 'carta';
+            movido = true;
+            this.hud.set_drop_hint(true);
+            this.world.drag_to();
+          }
+          return;
+        }
+        if (Math.hypot(dx, dy) > TOUCH_SCRUB_TOL) movido = true;
+        if (!movido) return;
+        mover(e, false);
+        const now = performance.now();
+        if (now - ultimo_scrub < 20) return;
+        ultimo_scrub = now;
+        const cambio = this.world.update_hover(true);
+        if (cambio && this.world.hovered) this.audio.click();
+        return;
+      }
+      const tol = es_tactil ? TOUCH_SCRUB_TOL : 6;
+      if (desde && Math.hypot(dx, dy) > tol) movido = true;
       mover(e, modo === 'camara');
       if (modo === 'carta') {
         const dentro = this.world.drag_to();
@@ -1014,21 +1081,39 @@ class Game {
       if (!modo) return;
       if (e.pointerId !== undefined && e.pointerId !== dedo) return;
       const era = modo;
+      const era_tactil = es_tactil;
+      const prev_sel = explorando_prev;
+      const estaba_sel = explorando_sel;
       modo = null;
       dedo = null;
+      es_tactil = false;
+      explorando_prev = null;
+      explorando_sel = false;
       cv.style.cursor = '';
       if (e.pointerId !== undefined) { try { cv.releasePointerCapture(e.pointerId); } catch (err) { /* ya suelto */ } }
+      if (era === 'explorar') {
+        this.world.set_touch_scrubbing(false);
+        if (!cancelado && !movido && estaba_sel && prev_sel) {
+          const card = prev_sel.userData?.card;
+          this.world.clear_hover();
+          if (card) this.try_play(card.id);
+        } else if (cancelado) {
+          this.world.clear_hover();
+        }
+        return;
+      }
       if (era === 'carta') {
         this.hud.set_drop_hint(false);
         const r = this.world.release();
         if (!r) return;
-        // Se juega al soltarla sobre el tablero, y tambien con un toque seco:
-        // quien prefiera tocar no tiene que aprender el gesto nuevo.
-        const quiere = !cancelado && (r.soltable || !movido);
+        // En tactil solo se juega arrastrando si supero el umbral; en raton
+        // tambien vale un clic rapido.
+        const quiere = !cancelado && (r.soltable || (!movido && !era_tactil));
         const locked = !!(this.online && !this.online.is_host && Date.now() < this.intent_lock_until);
         const afk = !!(this.session && this.session.is_afk?.(this.me));
         const entra = quiere && !afk && !locked && this.puede_jugar(r.card.id);
         if (entra) r.mesh.visible = false;
+        if (era_tactil) this.world.clear_hover();
         this.world.return_card(r.mesh, entra);
         if (quiere) this.try_play(r.card.id);
         return;
