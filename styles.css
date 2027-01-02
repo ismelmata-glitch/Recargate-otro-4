@@ -401,6 +401,12 @@ body.show-fps .hud-timer{top:46px}
 .set-reset-link{border:0;background:transparent;color:#0d9488;font:inherit;
   font-size:11px;font-weight:800;text-decoration:underline;cursor:pointer;padding:2px 6px}
 .set-reset-link:hover{color:#115e59}
+.set-block.hand-size-block{background:#fefce8;border-color:#fde047}
+.set-block.hand-size-block .set-slider-row{font-size:13px;color:#854d0e;margin-bottom:6px}
+.set-block.hand-size-block .set-slider-row span:last-child{font-size:12px;color:#a16207}
+.set-block.hand-size-block input[type=range]{accent-color:#ca8a04}
+.set-block.hand-size-block .set-range-ends,.set-block.hand-size-block .set-reset-link{color:#a16207}
+.set-block.hand-size-block .set-note{color:#92400e}
 .set-block.fps-block{background:#f0f9ff;border-color:#bae6fd}
 .set-block.fps-block .set-check{color:#0c4a6e}
 .set-block.fps-block .set-check input{accent-color:#0284c7}

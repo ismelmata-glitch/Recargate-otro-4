@@ -23,9 +23,14 @@ export function hand_z_step(total) {
 export function hand_card_slot(index, total, opts = null) {
   const n = Math.max(1, total | 0);
   const half = (n - 1) / 2;
-  const fanPaso = opts?.fanPaso ?? FAN_PASO;
-  const fanMax = opts?.fanMax ?? FAN_MAX;
-  const paso = Math.min(fanPaso, fanMax / Math.max(1, n - 1));
+  let paso;
+  if (opts && Number.isFinite(opts.paso)) {
+    paso = Math.max(0, opts.paso);
+  } else {
+    const fanPaso = opts?.fanPaso ?? FAN_PASO;
+    const fanMax = opts?.fanMax ?? FAN_MAX;
+    paso = Math.min(fanPaso, fanMax / Math.max(1, n - 1));
+  }
   const z_step = hand_z_step(n);
   const norm = n <= 1 ? 0 : (index - half) / half;
   const ang = (index - half) * paso;
@@ -33,6 +38,37 @@ export function hand_card_slot(index, total, opts = null) {
   const y = Math.cos(ang) * FAN_RADIO - FAN_RADIO - Math.pow(norm, 2) * 0.04;
   const z = (index - half) * z_step;
   return { x, y, z, rz: -ang };
+}
+
+/**
+ * Busca el mayor ángulo de separación (<= hiPaso) cuyo ancho total proyectado
+ * quepa dentro de maxWidth. Si ni siquiera el paso normal cabe, aprieta las
+ * cartas hasta loPaso para que siempre se vean todas en pantalla.
+ */
+export function solve_hand_paso(measureWidth, maxWidth, hiPaso, loPaso = 0.002, iters = 10) {
+  const hi = Math.max(0, hiPaso);
+  const lo = Math.max(0, Math.min(hi, loPaso));
+  if (hi <= lo || measureWidth(hi) <= maxWidth) return hi;
+  if (measureWidth(lo) >= maxWidth) return lo;
+  let a = lo;
+  let b = hi;
+  for (let i = 0; i < iters; i++) {
+    const mid = (a + b) * 0.5;
+    if (measureWidth(mid) <= maxWidth) a = mid;
+    else b = mid;
+  }
+  return a;
+}
+
+/**
+ * Factor dinámico según cuántas cartas hay en la mano: hasta 7 cartas
+ * mantiene 1.0 y, al crecer la mano, reduce ligeramente el tamaño para
+ * mantener buena visibilidad sin tapar la mesa.
+ */
+export function hand_count_scale(total) {
+  const n = Math.max(1, total | 0);
+  if (n <= 7) return 1;
+  return Math.max(0.76, 1 - (n - 7) * 0.025);
 }
 
 export function hand_hover_pose(base) {

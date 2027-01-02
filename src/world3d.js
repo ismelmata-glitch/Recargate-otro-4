@@ -17,7 +17,10 @@ import {
   SCENARIOS, DEFAULT_SCENARIO, get_scenario, build_scenario,
   make_sky_tex, PLANET_R, TABLE_TOP_Y,
 } from './scenarios/index.js';
-import { hand_card_slot, hand_hover_pose, pick_fan_slot } from './hand_layout.js';
+import {
+  FAN_PASO, FAN_MAX,
+  hand_card_slot, hand_count_scale, hand_hover_pose, pick_fan_slot, solve_hand_paso,
+} from './hand_layout.js';
 import { create_card_flight, sample_card_flight } from './card_motion.js';
 import {
   SEAT_LAYOUTS, SLOT,
@@ -27,8 +30,12 @@ import {
 const CENTER_RING_Y = -0.14;
 const DISCARD_BASE_Y = -0.05;
 const DRAW_PILE_BASE_Y = -0.05;
-const DECK_X = -1.05;
-const DISCARD_X = 1.05;
+const DECK_X = -1.08;
+const DISCARD_X = 1.08;
+const DECK_X_NARROW = -0.95;
+const DISCARD_X_NARROW = 0.95;
+const CENTER_Z_LANDSCAPE = -0.55;
+const CENTER_Z_NARROW = 0;
 const RING_RADIUS = 2.65;
 
 export const CARD_W = 1.46;
@@ -52,15 +59,18 @@ const DRAG_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.25);
 // Lo mas que puede ocupar en pantalla una carta de la mano y el abanico entero.
 // Sin este tope la mano tapaba media pantalla en un monitor ancho, porque esta
 // mucho mas cerca de la camara que la mesa.
-const MAX_ALTO_CARTA = 0.315;
+const MAX_ALTO_CARTA = 0.284;
 const MAX_ANCHO_MANO = 0.94;
-const MAX_ANCHO_CARTA = 0.29;
-const MAX_ALTO_CARTA_NARROW = 0.30;
+const MAX_ANCHO_CARTA = 0.261;
+const MAX_ALTO_CARTA_NARROW = 0.27;
 const MAX_ANCHO_MANO_NARROW = 0.97;
-const MAX_ANCHO_CARTA_NARROW = 0.30;
-const HAND_Y_LANDSCAPE = 1.62;
-const HAND_Y_NARROW = 1.68;
+const MAX_ANCHO_CARTA_NARROW = 0.27;
+const HAND_Y_LANDSCAPE = 1.42;
+const HAND_Y_NARROW = 1.62;
+const HAND_FAN_LANDSCAPE = { fanPaso: FAN_PASO, fanMax: FAN_MAX };
 const HAND_FAN_NARROW = { fanPaso: 0.079, fanMax: 0.74 };
+const HAND_ALTO_HARD_CAP = 0.50;
+const HAND_BOTTOM_PAD_PX = 14;
 // El abanico se calcula en hand_layout.js para mantener estable el realce.
 
 /** Orden de la mano en pantalla: por color y, dentro del color, por figura. */
@@ -452,6 +462,11 @@ export class World3D {
     this.parallax_on = true;
     this.parallax_strength = 0.1;
     this.cam_dist = 1.35;
+    this.hand_size_mul = 1;
+    this.hand_current_paso = null;
+    this.deck_x = DECK_X;
+    this.discard_x = DISCARD_X;
+    this.center_z = CENTER_Z_LANDSCAPE;
     this.parallax_idle = 0;
     this.parallax_hold = false;
     this.camera.position.copy(this.base_pos);
@@ -1098,7 +1113,7 @@ export class World3D {
     const nHand = this.hand_meshes.length;
     for (let i = 0; i < nHand; i++) {
       const m = this.hand_meshes[i];
-      const slot = this._hand_slot(i, nHand);
+      const slot = this._hand_slot(i, nHand, this.hand_current_paso);
       const showHl = !!(this.my_turn && m.userData.playable);
       const restY = slot.y + (showHl ? this.highlight_cfg.lift : 0);
       m.userData.base.set(slot.x, restY, slot.z);
@@ -1606,14 +1621,8 @@ export class World3D {
         m.position.set(bx - 0.34, restY - 0.42, bz - 0.08);
         m.rotation.set(0.18, 0.14, brz - 0.28);
         m.scale.setScalar(0.72);
-        this._tween(m, m.position, { x: bx, y: restY, z: bz }, 0.32, Easing.outBack);
-        this._tween(m, m.rotation, { x: 0, y: 0, z: brz }, 0.34, Easing.outBack);
-        this._tween(m, m.scale, { x: 1, y: 1, z: 1 }, 0.28, Easing.outBack);
-      } else {
-        this._tween(m, m.position, { x: bx, y: restY, z: bz }, 0.26, Easing.outCubic);
-        this._tween(m, m.rotation, { x: 0, y: 0, z: brz }, 0.3, Easing.outBack);
-        this._tween(m, m.scale, { x: 1, y: 1, z: 1 }, 0.22, Easing.outCubic);
       }
+      m.userData._is_new = nueva;
       this.hand_meshes.push(m);
     });
 
@@ -1627,7 +1636,24 @@ export class World3D {
     }
     const prevHoverId = this.hovered?.userData?.card?.id ?? null;
     this.hovered = null;
-    this.fit_hand();
+    this.fit_hand(false);
+    // Anima cada carta directo hacia su posición final resuelta (ancha o pegadita).
+    for (let i = 0; i < this.hand_meshes.length; i++) {
+      const m = this.hand_meshes[i];
+      const b = m.userData.base;
+      const brz = m.userData.base_rz || 0;
+      const nueva = !!m.userData._is_new;
+      m.userData._is_new = false;
+      if (nueva) {
+        this._tween(m, m.position, { x: b.x, y: b.y, z: b.z }, 0.32, Easing.outBack);
+        this._tween(m, m.rotation, { x: 0, y: 0, z: brz }, 0.34, Easing.outBack);
+        this._tween(m, m.scale, { x: 1, y: 1, z: 1 }, 0.28, Easing.outBack);
+      } else {
+        this._tween(m, m.position, { x: b.x, y: b.y, z: b.z }, 0.26, Easing.outCubic);
+        this._tween(m, m.rotation, { x: 0, y: 0, z: brz }, 0.3, Easing.outBack);
+        this._tween(m, m.scale, { x: 1, y: 1, z: 1 }, 0.22, Easing.outCubic);
+      }
+    }
     if (this.hover_source === 'touch' && !this.touch_scrubbing) {
       if (this.hover_enabled && prevHoverId !== null) {
         const keep = this.hand_meshes.find((m) => m.userData.card.id === prevHoverId);
@@ -1648,58 +1674,145 @@ export class World3D {
    * se ve mucho mas estrecho y una mano de diez cartas se saldria por los dos
    * costados. En apaisado no se toca nada: el factor sale 1.
    */
-  fit_hand() {
+  fit_hand(snapPositions = true) {
     const mul = this.view_mul || 1;
+    const sizeMul = this.hand_size_mul || 1;
     const n = this.hand_meshes.length;
-    if (!n) { this.hand.scale.setScalar(mul); return; }
-    const r = this.rect || this.canvas.getBoundingClientRect();
-
-    // Se mide en pixeles, no en unidades de mundo, porque es en pixeles donde
-    // la carta se ve grande o pequena: la mano esta mucho mas cerca de la
-    // camara que el descarte y la perspectiva la agranda al doble. Se usan las
-    // posiciones de reposo, no las mallas, para que realzar o arrastrar una
-    // carta no cambie la escala de toda la mano.
-    this.hand.scale.setScalar(1);
-    this.hand.updateMatrixWorld(true);
-    const caja = (i) => {
-      const m = this.hand_meshes[i];
-      const b = m.userData.base;
-      // La carta esta girada sobre su eje y tiene grosor: las dos cosas
-      // ensanchan lo que se ve, asi que entran en la cuenta.
-      const rz = m.userData.base_rz || 0;
-      const cos = Math.cos(rz), sin = Math.sin(rz);
-      let iz = Infinity, de = -Infinity, ar = Infinity, ab = -Infinity;
-      for (const dx of [-CARD_W / 2, CARD_W / 2]) {
-        for (const dy of [-CARD_H / 2, CARD_H / 2]) {
-          for (const dz of [-CORE_DEPTH / 2, CORE_DEPTH / 2]) {
-            _v3.set(b.x + dx * cos - dy * sin, b.y + dx * sin + dy * cos, b.z + dz);
-            this.hand.localToWorld(_v3).project(this.camera);
-            const x = (_v3.x * 0.5 + 0.5) * r.width;
-            const y = (-_v3.y * 0.5 + 0.5) * r.height;
-            iz = Math.min(iz, x); de = Math.max(de, x);
-            ar = Math.min(ar, y); ab = Math.max(ab, y);
-          }
-        }
-      }
-      return { iz, de, alto: ab - ar, ancho: de - iz };
-    };
-    const media = caja(n >> 1);
-    let iz_px = Infinity, de_px = -Infinity;
-    for (let i = 0; i < n; i++) { const c = caja(i); iz_px = Math.min(iz_px, c.iz); de_px = Math.max(de_px, c.de); }
-    const ancho_px = Math.max(1, de_px - iz_px);
     const narrow = this.camera.aspect < 0.9;
+    const baseY = (narrow ? HAND_Y_NARROW : HAND_Y_LANDSCAPE) * mul;
+    if (!n) {
+      this.hand.position.set(0, baseY, 5.05 * mul);
+      this.hand.scale.setScalar(mul);
+      this.hand_current_paso = null;
+      return null;
+    }
+    const r = this.rect || this.canvas.getBoundingClientRect();
     const maxAlto = narrow ? MAX_ALTO_CARTA_NARROW : MAX_ALTO_CARTA;
     const maxAnchoMano = narrow ? MAX_ANCHO_MANO_NARROW : MAX_ANCHO_MANO;
     const maxAnchoCarta = narrow ? MAX_ANCHO_CARTA_NARROW : MAX_ANCHO_CARTA;
-    const k_alto = (r.height * maxAlto) / Math.max(1, media.alto);
-    const k_ancho = (r.width * maxAnchoMano) / ancho_px;
-    const k_carta = (r.width * maxAnchoCarta) / Math.max(1, media.ancho);
-    const escala = Math.min(mul, k_alto, k_ancho, k_carta);
+    const cfg = narrow ? HAND_FAN_NARROW : HAND_FAN_LANDSCAPE;
+    const hiPaso = n <= 1 ? 0 : Math.min(cfg.fanPaso, cfg.fanMax / Math.max(1, n - 1));
+    const maxWidthPx = r.width * maxAnchoMano;
+    const cx = r.width * 0.5;
+    const hlLift = (this.highlight_cfg || active_highlight()).lift;
+
+    // Medida neutra de una sola carta en reposo para escalar según el selector del jugador.
+    this.hand.position.set(0, baseY, 5.05 * mul);
+    this.hand.scale.setScalar(1);
+    this.hand.updateMatrixWorld(true);
+    let mIz = Infinity, mDe = -Infinity, mAr = Infinity, mAb = -Infinity;
+    for (const dx of [-CARD_W / 2, CARD_W / 2]) {
+      for (const dy of [-CARD_H / 2, CARD_H / 2]) {
+        for (const dz of [-CORE_DEPTH / 2, CORE_DEPTH / 2]) {
+          _v3.set(dx, dy, dz);
+          this.hand.localToWorld(_v3).project(this.camera);
+          const x = (_v3.x * 0.5 + 0.5) * r.width;
+          const y = (-_v3.y * 0.5 + 0.5) * r.height;
+          if (x < mIz) mIz = x;
+          if (x > mDe) mDe = x;
+          if (y < mAr) mAr = y;
+          if (y > mAb) mAb = y;
+        }
+      }
+    }
+    const cardW1 = Math.max(1, mDe - mIz);
+    const cardH1 = Math.max(1, mAb - mAr);
+    const countScale = hand_count_scale(n);
+    const targetAltoPx = Math.min(r.height * HAND_ALTO_HARD_CAP, r.height * maxAlto * sizeMul * countScale);
+    const targetAnchoPx = Math.min(maxWidthPx, r.width * maxAnchoCarta * sizeMul * countScale);
+    let escala = Math.min(mul * Math.max(1, sizeMul), targetAltoPx / cardH1, targetAnchoPx / cardW1);
+    if (!Number.isFinite(escala) || escala <= 0) escala = 1;
+
+    const measureBounds = (paso, scaleVal, posY) => {
+      this.hand.position.set(0, posY, 5.05 * mul);
+      this.hand.scale.setScalar(scaleVal);
+      this.hand.updateMatrixWorld(true);
+      let iz = Infinity, de = -Infinity, ar = Infinity, ab = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const slot = hand_card_slot(i, n, { paso });
+        const m = this.hand_meshes[i];
+        const showHl = !!(this.my_turn && m.userData.playable);
+        const restY = slot.y + (showHl ? hlLift : 0);
+        const cos = Math.cos(slot.rz), sin = Math.sin(slot.rz);
+        for (const dx of [-CARD_W / 2, CARD_W / 2]) {
+          for (const dy of [-CARD_H / 2, CARD_H / 2]) {
+            for (const dz of [-CORE_DEPTH / 2, CORE_DEPTH / 2]) {
+              _v3.set(slot.x + dx * cos - dy * sin, restY + dx * sin + dy * cos, slot.z + dz);
+              this.hand.localToWorld(_v3).project(this.camera);
+              const x = (_v3.x * 0.5 + 0.5) * r.width;
+              const y = (-_v3.y * 0.5 + 0.5) * r.height;
+              if (x < iz) iz = x;
+              if (x > de) de = x;
+              if (y < ar) ar = y;
+              if (y > ab) ab = y;
+            }
+          }
+        }
+      }
+      const effWidth = Math.max(cx - iz, de - cx) * 2;
+      return { iz, de, ar, ab, effWidth };
+    };
+
+    // Única regla: todas las cartas caben siempre dentro de la pantalla, apretándose si hace falta.
+    let paso = n <= 1
+      ? 0
+      : solve_hand_paso((p) => measureBounds(p, escala, baseY).effWidth, maxWidthPx, hiPaso, 0.002, 10);
+    let bounds = measureBounds(paso, escala, baseY);
+    if (bounds.effWidth > maxWidthPx && bounds.effWidth > 1) {
+      escala *= (maxWidthPx / bounds.effWidth) * 0.99;
+      bounds = measureBounds(paso, escala, baseY);
+    }
+
+    // Si las cartas crecen tanto que el borde inferior saldría de pantalla, subimos la mano.
+    let posY = baseY;
+    const maxBottomPx = r.height - HAND_BOTTOM_PAD_PX;
+    if (bounds.ab > maxBottomPx) {
+      for (let k = 0; k < 3 && bounds.ab > maxBottomPx + 0.5; k++) {
+        const testStep = 0.45 * mul;
+        const lifted = measureBounds(paso, escala, posY + testStep);
+        const pxPerUnit = Math.max(1, bounds.ab - lifted.ab) / testStep;
+        const needY = (bounds.ab - maxBottomPx) / pxPerUnit;
+        posY += Math.max(0.02, Math.min(3.0 * mul, needY));
+        bounds = measureBounds(paso, escala, posY);
+      }
+      if (bounds.effWidth > maxWidthPx) {
+        paso = n <= 1
+          ? 0
+          : solve_hand_paso((p) => measureBounds(p, escala, posY).effWidth, maxWidthPx, paso, 0.002, 8);
+        bounds = measureBounds(paso, escala, posY);
+        if (bounds.effWidth > maxWidthPx && bounds.effWidth > 1) {
+          escala *= (maxWidthPx / bounds.effWidth) * 0.99;
+        }
+      }
+    }
+
+    this.hand.position.set(0, posY, 5.05 * mul);
     this.hand.scale.setScalar(Number.isFinite(escala) && escala > 0 ? escala : 1);
+    this.hand.updateMatrixWorld(true);
+    this.hand_current_paso = paso;
+
+    for (let i = 0; i < n; i++) {
+      const m = this.hand_meshes[i];
+      const slot = hand_card_slot(i, n, { paso });
+      const showHl = !!(this.my_turn && m.userData.playable);
+      const restY = slot.y + (showHl ? hlLift : 0);
+      m.userData.base.set(slot.x, restY, slot.z);
+      m.userData.base_rz = slot.rz;
+      if (snapPositions && this.hovered !== m && (!this.dragging || this.dragging.mesh !== m)) {
+        this._kill(m);
+        m.position.set(slot.x, restY, slot.z);
+        m.rotation.set(0, 0, slot.rz);
+        m.scale.setScalar(1);
+      }
+    }
+    return paso;
   }
 
-  _hand_slot(index, total) {
-    return hand_card_slot(index, total, this.camera.aspect < 0.9 ? HAND_FAN_NARROW : null);
+  _hand_slot(index, total, pasoOverride = null) {
+    if (Number.isFinite(pasoOverride)) {
+      return hand_card_slot(index, total, { paso: pasoOverride });
+    }
+    return hand_card_slot(index, total, this.camera.aspect < 0.9 ? HAND_FAN_NARROW : HAND_FAN_LANDSCAPE);
   }
 
   set_ring(color, direction) {
@@ -1733,7 +1846,7 @@ export class World3D {
 
     this.skip.visible = true;
     const y = this.discard_top_y() + 0.02;
-    this.skip.position.set(DISCARD_X, y, 0);
+    this.skip.position.set(this.discard_x, y, this.center_z);
     if (slam) {
       this._kill(this.skip);
       this.skip.scale.set(0.42, 0.08, 0.42);
@@ -1939,12 +2052,12 @@ export class World3D {
 
   /** El descarte, ya en pixeles: lo usa el aviso de donde soltar. */
   discard_screen_position() {
-    _v3.set(DISCARD_X, this.discard_land_y() + 0.6, 0);
+    _v3.set(this.discard_x, this.discard_land_y() + 0.6, this.center_z);
     return this._screen_of(_v3);
   }
 
   discard_position() {
-    return new THREE.Vector3(DISCARD_X, this.discard_land_y(), 0);
+    return new THREE.Vector3(this.discard_x, this.discard_land_y(), this.center_z);
   }
 
   /** Reparto inicial: una carta por jugador y vuelta, con salida ágil del mazo. */
@@ -2071,7 +2184,7 @@ export class World3D {
   }
 
   color_burst(color, count = 40) {
-    this.burst(color, new THREE.Vector3(DISCARD_X, 0.3, 0), count);
+    this.burst(color, new THREE.Vector3(this.discard_x, 0.3, this.center_z), count);
   }
 
   _tick_bursts(dt) {
@@ -2149,6 +2262,16 @@ export class World3D {
     this.camera.updateMatrixWorld(true);
     this.fit_hand();
     this.camera_moved = true;
+  }
+
+  /** Escala de las cartas de la mano (0.6 a 2.0) manteniendo todas visibles en pantalla. */
+  set_hand_size(v) {
+    const n = Number(v);
+    this.hand_size_mul = Number.isFinite(n) ? Math.max(0.6, Math.min(2.0, n)) : 1;
+    this.fit_hand(true);
+    if (this.hover_source !== 'touch' || this.touch_scrubbing) {
+      this.update_hover(this.touch_scrubbing);
+    }
   }
 
   _pick(objects, recursive = true) {
@@ -2526,26 +2649,21 @@ export class World3D {
       this.camera.lookAt(this.cam_look);
       this.camera.updateMatrixWorld(true);
     }
-    if (prevNarrow !== undefined && prevNarrow !== narrow && this.hand_meshes.length) {
-      const nHand = this.hand_meshes.length;
-      const hlLift = (this.highlight_cfg || active_highlight()).lift;
-      for (let i = 0; i < nHand; i++) {
-        const m = this.hand_meshes[i];
-        const slot = this._hand_slot(i, nHand);
-        const showHl = !!(this.my_turn && m.userData.playable);
-        const restY = slot.y + (showHl ? hlLift : 0);
-        m.userData.base.set(slot.x, restY, slot.z);
-        m.userData.base_rz = slot.rz;
-        if (this.hovered !== m && (!this.dragging || this.dragging.mesh !== m)) {
-          this._kill(m);
-          m.position.set(slot.x, restY, slot.z);
-          m.rotation.set(0, 0, slot.rz);
-          m.scale.setScalar(1);
-        }
-      }
-    }
+    this._layout_center(narrow);
     this.hand.position.set(0, (narrow ? HAND_Y_NARROW : HAND_Y_LANDSCAPE) * mul, 5.05 * mul);
-    this.fit_hand();
+    this.fit_hand(true);
+  }
+
+  _layout_center(narrow) {
+    this.deck_x = narrow ? DECK_X_NARROW : DECK_X;
+    this.discard_x = narrow ? DISCARD_X_NARROW : DISCARD_X;
+    this.center_z = narrow ? CENTER_Z_NARROW : CENTER_Z_LANDSCAPE;
+    if (this.arrow_ring) this.arrow_ring.position.set(0, CENTER_RING_Y, this.center_z);
+    if (this.tri) this.tri.position.set(0, 0.22, this.center_z - RING_RADIUS + 0.14);
+    if (this.deck_group) this.deck_group.position.set(this.deck_x, DRAW_PILE_BASE_Y + 0.19, this.center_z);
+    if (this.discard) this.discard.position.set(this.discard_x, DISCARD_BASE_Y, this.center_z);
+    if (this.skip) this.skip.position.set(this.discard_x, this.discard_top_y() + 0.02, this.center_z);
+    if (this.shock) this.shock.position.set(this.discard_x, CENTER_RING_Y + 0.02, this.center_z);
   }
 
   render(dt) {

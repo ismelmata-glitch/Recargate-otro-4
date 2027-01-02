@@ -105,6 +105,12 @@ class Game {
       if (Number.isFinite(d)) savedCamDist = d;
     } catch (err) {}
     this.set_camera_distance(savedCamDist, false);
+    let savedHandSize = 100;
+    try {
+      const hs = parseInt(localStorage.getItem('uno3d_hand_size_pct_v2'), 10);
+      if (Number.isFinite(hs)) savedHandSize = hs;
+    } catch (err) {}
+    this.set_hand_size(savedHandSize, false);
     let savedParallax = 10;
     try {
       const raw = localStorage.getItem('uno3d_parallax_strength');
@@ -1329,6 +1335,16 @@ class Game {
       this.audio.click();
       this.set_camera_distance(135, true);
     });
+    const onHandSizeInput = (e) => {
+      const pct = parseInt(e.target.value, 10);
+      this.set_hand_size(Number.isFinite(pct) ? pct : 100, true);
+    };
+    const onHandSizeReset = () => {
+      this.audio.click();
+      this.set_hand_size(100, true);
+    };
+    $('set-hand-size-range')?.addEventListener('input', onHandSizeInput);
+    $('set-hand-size-reset')?.addEventListener('click', onHandSizeReset);
     for (const b of document.querySelectorAll('#set-orient button')) {
       b.addEventListener('click', () => this.set_orientation(b.dataset.orient || 'auto'));
     }
@@ -1346,6 +1362,20 @@ class Game {
     this.sync_hud();
     if (save) {
       try { localStorage.setItem('uno3d_cam_dist', String(val)); } catch (e) { /* sin memoria */ }
+    }
+  }
+
+  set_hand_size(pct, save = false) {
+    const raw = Number(pct);
+    const val = Math.max(60, Math.min(200, Math.round((Number.isFinite(raw) ? raw : 100) / 5) * 5));
+    this.hand_size_pct = val;
+    const r = $('set-hand-size-range');
+    if (r && r.value !== String(val)) r.value = String(val);
+    const l = $('set-hand-size-val');
+    if (l) l.textContent = `${val}%`;
+    this.world.set_hand_size(val / 100);
+    if (save) {
+      try { localStorage.setItem('uno3d_hand_size_pct_v2', String(val)); } catch (e) { /* sin memoria */ }
     }
   }
 

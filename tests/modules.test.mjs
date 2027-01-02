@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SCENARIOS, DEFAULT_SCENARIO, get_scenario, is_planet } from '../src/scenarios/index.js';
 import { CARD_STYLES, DEFAULT_CARD_STYLE, get_card_style, set_card_style, active_highlight, FACE_HEX, FACE_NAMES } from '../src/card_styles/index.js';
 import { CardColor } from '../src/card_data.js';
-import { hand_card_slot, hand_hover_pose, hand_z_step, pick_fan_slot, is_touch_drag_up } from '../src/hand_layout.js';
+import { hand_card_slot, hand_count_scale, hand_hover_pose, hand_z_step, pick_fan_slot, is_touch_drag_up, solve_hand_paso } from '../src/hand_layout.js';
 import { FLIGHT_PRESETS, create_card_flight, sample_card_flight } from '../src/card_motion.js';
 import { MUSIC_TRACKS, DEFAULT_MUSIC_TRACK, get_music_track, clamp_music_vol_pct } from '../src/music_manager.js';
 
@@ -92,6 +92,24 @@ test('abanico de mano centrado y realce en su propio lugar sin saltar al frente'
     assert.equal(hoverFirst.z, backSlot.z);
     assert.equal(hoverLast.z, frontSlot.z);
   }
+
+  // Cuando el ancho sobra, conserva el paso normal; si no cabe, aprieta hasta caber.
+  const measureWidth = (paso) => 2 * 9 * Math.sin(3 * paso) + 1.46;
+  assert.equal(solve_hand_paso(measureWidth, 20, 0.088), 0.088);
+  const tight = solve_hand_paso(measureWidth, 3.0, 0.088, 0.002, 12);
+  assert.ok(tight < 0.088 && tight >= 0.002);
+  assert.ok(measureWidth(tight) <= 3.0 + 1e-6);
+  // Si ni a paso mínimo cabe, devuelve exactamente loPaso como suelo seguro.
+  assert.equal(solve_hand_paso(measureWidth, 0.5, 0.088, 0.002, 12), 0.002);
+  // Override explícito opts.paso se respeta en hand_card_slot.
+  const s0 = hand_card_slot(0, 7, { paso: 0.02 });
+  const s6 = hand_card_slot(6, 7, { paso: 0.02 });
+  assert.ok(Math.abs(s6.x - s0.x - 2 * 9 * Math.sin(3 * 0.02)) < 1e-9);
+  // Escala dinámica: hasta 7 cartas mantiene 1.0 y al crecer encoge con suavidad hasta 0.76.
+  assert.equal(hand_count_scale(1), 1);
+  assert.equal(hand_count_scale(7), 1);
+  assert.ok(hand_count_scale(10) < 1 && hand_count_scale(10) > hand_count_scale(14));
+  assert.equal(hand_count_scale(30), 0.76);
 });
 
 test('selección táctil por abanico en reposo e intención de arrastre vertical', () => {
